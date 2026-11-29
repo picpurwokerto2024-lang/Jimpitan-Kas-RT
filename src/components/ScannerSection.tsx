@@ -22,7 +22,7 @@ import {
 } from 'lucide-react';
 import { Html5Qrcode } from 'html5-qrcode';
 import confetti from 'canvas-confetti';
-import { Warga, JimpitanRecord } from '../types';
+import { Warga, JimpitanRecord, AppMode } from '../types';
 import { soundFx } from '../utils/audio';
 import { 
   getMonthNameIndo, 
@@ -52,6 +52,7 @@ interface ScannerSectionProps {
   onOpenFinishModal?: () => void;
   onSelectDate?: (date: string) => void;
   onResetToToday?: () => void;
+  appMode?: AppMode;
 }
 
 export const ScannerSection: React.FC<ScannerSectionProps> = ({
@@ -73,9 +74,12 @@ export const ScannerSection: React.FC<ScannerSectionProps> = ({
   onOpenFinishModal,
   onSelectDate,
   onResetToToday,
+  appMode = 'penginput',
 }) => {
   const liveToday = getTodayDateIso();
-  const isPastDate = selectedDate !== liveToday;
+  const isPenginputLocked = appMode === 'penginput';
+  const activeRecordDate = isPenginputLocked ? liveToday : selectedDate;
+  const isPastDate = !isPenginputLocked && activeRecordDate !== liveToday;
 
   const [activeTab, setActiveTab] = useState<'camera' | 'pilih_rumah' | 'log'>('camera');
   const [isCameraActive, setIsCameraActive] = useState<boolean>(false);
@@ -99,8 +103,8 @@ export const ScannerSection: React.FC<ScannerSectionProps> = ({
   const scannedWargaIds = new Set(recordsTonight.map((r) => r.wargaId));
 
   // Current Month Helpers
-  const currentMonthIso = selectedDate.substring(0, 7); // e.g. "2026-09"
-  const currentMonthLabel = getMonthNameIndo(selectedDate);
+  const currentMonthIso = activeRecordDate.substring(0, 7); // e.g. "2026-09"
+  const currentMonthLabel = getMonthNameIndo(activeRecordDate);
 
   // Helper to check if a warga already has a monthly advance record in this month
   const getWargaMonthlyAdvanceRecord = (wargaId: string) => {
@@ -213,9 +217,10 @@ export const ScannerSection: React.FC<ScannerSectionProps> = ({
     const now = new Date();
     const waktu = now.toTimeString().split(' ')[0];
     const finalNominal = statusInput === 'kosong' || statusInput === 'lewat' ? 0 : Number(nominalInput);
+    const recordDate = isPenginputLocked ? getTodayDateIso() : selectedDate;
 
     onSaveRecord({
-      tanggal: selectedDate,
+      tanggal: recordDate,
       waktu,
       wargaId: scannedWarga.id,
       nomorRumah: scannedWarga.nomorRumah,
@@ -237,8 +242,8 @@ export const ScannerSection: React.FC<ScannerSectionProps> = ({
       setMonthlyReceiptData({
         warga: scannedWarga,
         nominal: finalNominal,
-        tanggal: selectedDate,
-        bulan: currentMonthLabel,
+        tanggal: recordDate,
+        bulan: getMonthNameIndo(recordDate),
         catatan: catatanInput.trim() || undefined,
       });
     }

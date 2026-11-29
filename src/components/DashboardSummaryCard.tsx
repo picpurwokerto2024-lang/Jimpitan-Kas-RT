@@ -1,5 +1,5 @@
 import React from 'react';
-import { JimpitanRecord, RondaSession } from '../types';
+import { JimpitanRecord, RondaSession, AppMode } from '../types';
 import { 
   Calendar, 
   ArrowRight,
@@ -13,7 +13,8 @@ import {
   Home,
   Check,
   FileText,
-  CheckCircle2
+  CheckCircle2,
+  Lock
 } from 'lucide-react';
 import { formatRupiah, formatTanggalIndo, formatTanggalSingkat, getTodayDateIso, getShiftedDateIso } from '../utils/formatters';
 import { AppTheme, AVAILABLE_THEMES } from '../utils/themeManager';
@@ -39,6 +40,7 @@ interface DashboardSummaryCardProps {
   theme?: AppTheme;
   onBack?: () => void;
   onCardClick?: (type: 'sudah' | 'belum' | 'total') => void;
+  appMode?: AppMode;
 }
 
 export const DashboardSummaryCard: React.FC<DashboardSummaryCardProps> = ({
@@ -55,28 +57,31 @@ export const DashboardSummaryCard: React.FC<DashboardSummaryCardProps> = ({
   theme = AVAILABLE_THEMES[0],
   onBack,
   onCardClick,
+  appMode = 'warga',
 }) => {
   const liveToday = getTodayDateIso();
-  const isPastDate = selectedDate !== liveToday;
+  const isPenginputLocked = appMode === 'penginput';
+  const effectiveDate = isPenginputLocked ? liveToday : selectedDate;
+  const isPastDate = !isPenginputLocked && effectiveDate !== liveToday;
   const coveragePercent = totalRumah > 0 ? Math.round((jumlahRumahScanned / totalRumah) * 100) : 0;
   const isFinished = sessionStatus?.status === 'finished';
   const rumahBelumSetor = Math.max(0, totalRumah - jumlahRumahScanned);
 
   const handlePrevDay = () => {
-    if (!onSelectDate) return;
-    const prevDay = getShiftedDateIso(selectedDate, -1);
+    if (isPenginputLocked || !onSelectDate) return;
+    const prevDay = getShiftedDateIso(effectiveDate, -1);
     onSelectDate(prevDay);
   };
 
   const handleNextDay = () => {
-    if (!onSelectDate) return;
-    const nextDay = getShiftedDateIso(selectedDate, 1);
+    if (isPenginputLocked || !onSelectDate) return;
+    const nextDay = getShiftedDateIso(effectiveDate, 1);
     onSelectDate(nextDay);
   };
 
-  // Find if there are records on other dates (helpful hint if user is viewing wrong date)
+  // Find if there are records on other dates (helpful hint if user is viewing wrong date — hidden in Penginput mode)
   const otherDateRecords = React.useMemo(() => {
-    if (jumlahRumahScanned > 0 || allRecords.length === 0) return null;
+    if (isPenginputLocked || jumlahRumahScanned > 0 || allRecords.length === 0) return null;
     const dateMap = new Map<string, number>();
     allRecords.forEach(r => {
       if (r.tanggal && r.tanggal !== selectedDate) {
@@ -132,7 +137,7 @@ export const DashboardSummaryCard: React.FC<DashboardSummaryCardProps> = ({
             >
               <ChevronLeft className="w-4 h-4 sm:w-5 sm:h-5 stroke-[2.5]" />
             </button>
-          ) : (
+          ) : !isPenginputLocked ? (
             <button
               type="button"
               onClick={handlePrevDay}
@@ -142,33 +147,49 @@ export const DashboardSummaryCard: React.FC<DashboardSummaryCardProps> = ({
             >
               <ChevronLeft className="w-4 h-4 sm:w-5 sm:h-5 stroke-[2.5]" />
             </button>
-          )}
+          ) : null}
 
-          {/* Interactive Date Picker Pill */}
-          <div className="relative inline-flex items-center min-w-0 max-w-[190px] sm:max-w-none">
-            <input
-              type="date"
-              value={selectedDate}
-              onChange={(e) => {
-                if (e.target.value && onSelectDate) {
-                  onSelectDate(e.target.value);
-                }
-              }}
-              className="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10"
-              id="card-date-native-picker"
-              title="Klik untuk memilih tanggal"
-            />
-            <div className={`px-2.5 sm:px-3.5 py-1.5 sm:py-2 rounded-full flex items-center space-x-1.5 sm:space-x-2 text-[11px] sm:text-sm font-bold cursor-pointer transition-all shadow-xs truncate ${
-              isPastDate 
-                ? 'bg-amber-400 text-amber-950 ring-2 ring-amber-300/60' 
-                : 'bg-[#3d2215] hover:bg-[#4d2d1d] text-white border border-white/10'
-            }`}>
-              <Calendar className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-white/90 shrink-0" />
-              <span className="hidden sm:inline truncate">{formatTanggalIndo(selectedDate)}</span>
-              <span className="inline sm:hidden truncate">{formatTanggalSingkat(selectedDate)}</span>
-              <ChevronDown className="w-3 h-3 sm:w-3.5 sm:h-3.5 opacity-70 shrink-0" />
+          {/* Date Display / Picker Pill (Locked to real-time today in Mode Penginput) */}
+          {isPenginputLocked || !onSelectDate ? (
+            <div
+              className="px-2.5 sm:px-3.5 py-1.5 sm:py-2 rounded-full flex items-center space-x-1.5 sm:space-x-2 text-[11px] sm:text-sm font-bold bg-[#3d2215] text-white border border-white/10 shadow-xs min-w-0 max-w-[230px] sm:max-w-none"
+              title="Mode Penginput hanya menginput tanggal hari ini (real-time)"
+              id="card-date-realtime-locked"
+            >
+              <Calendar className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-sky-300 shrink-0" />
+              <span className="hidden sm:inline truncate">{formatTanggalIndo(effectiveDate)}</span>
+              <span className="inline sm:hidden truncate">{formatTanggalSingkat(effectiveDate)}</span>
+              <span className="inline-flex items-center space-x-0.5 px-1.5 py-0.5 rounded-full bg-sky-500/30 border border-sky-300/40 text-[9px] sm:text-[10px] font-extrabold text-sky-200 shrink-0">
+                <Lock className="w-2.5 h-2.5" />
+                <span>Hari Ini</span>
+              </span>
             </div>
-          </div>
+          ) : (
+            <div className="relative inline-flex items-center min-w-0 max-w-[190px] sm:max-w-none">
+              <input
+                type="date"
+                value={effectiveDate}
+                onChange={(e) => {
+                  if (e.target.value && onSelectDate) {
+                    onSelectDate(e.target.value);
+                  }
+                }}
+                className="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10"
+                id="card-date-native-picker"
+                title="Klik untuk memilih tanggal"
+              />
+              <div className={`px-2.5 sm:px-3.5 py-1.5 sm:py-2 rounded-full flex items-center space-x-1.5 sm:space-x-2 text-[11px] sm:text-sm font-bold cursor-pointer transition-all shadow-xs truncate ${
+                isPastDate 
+                  ? 'bg-amber-400 text-amber-950 ring-2 ring-amber-300/60' 
+                  : 'bg-[#3d2215] hover:bg-[#4d2d1d] text-white border border-white/10'
+              }`}>
+                <Calendar className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-white/90 shrink-0" />
+                <span className="hidden sm:inline truncate">{formatTanggalIndo(effectiveDate)}</span>
+                <span className="inline sm:hidden truncate">{formatTanggalSingkat(effectiveDate)}</span>
+                <ChevronDown className="w-3 h-3 sm:w-3.5 sm:h-3.5 opacity-70 shrink-0" />
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Status Pill on the Right */}

@@ -263,6 +263,7 @@ export const KasRekapView: React.FC<KasRekapViewProps> = ({
 }) => {
   const liveToday = getTodayDateIso();
   const isPastDate = selectedDate !== liveToday;
+  const isPenginputLocked = appMode === 'penginput' && !isAdmin;
   // Authorized if admin is explicitly unlocked OR app is in Petugas or Penginput mode
   const isAuthorized = isAdmin || appMode === 'petugas' || appMode === 'penginput';
 
@@ -498,6 +499,10 @@ export const KasRekapView: React.FC<KasRekapViewProps> = ({
       showNotice('Akses Ditolak: Edit mutasi kas RT hanya dapat dilakukan oleh Mode Petugas / Admin.', 'error');
       return;
     }
+    if (isPenginputLocked && mut.tanggal !== getTodayDateIso()) {
+      showNotice('Mode Penginput tidak dapat mengubah transaksi tanggal sebelumnya.', 'error');
+      return;
+    }
     setEditingMutation(mut);
     setJenisMutasi(mut.jenis);
     setNominalMutasi(mut.nominal);
@@ -505,7 +510,7 @@ export const KasRekapView: React.FC<KasRekapViewProps> = ({
     setCustomKategoriInput(mut.kategori === 'Lain-lain' ? '' : mut.kategori);
     setKeteranganMutasi(mut.keterangan);
     setPetugasMutasi(mut.petugas || '');
-    setTanggalMutasi(mut.tanggal);
+    setTanggalMutasi(isPenginputLocked ? getTodayDateIso() : mut.tanggal);
     setIsAddMutationOpen(true);
   };
 
@@ -523,7 +528,7 @@ export const KasRekapView: React.FC<KasRekapViewProps> = ({
     setKeteranganMutasi('');
     setCustomKategoriInput('');
     setPetugasMutasi('');
-    setTanggalMutasi(selectedDate);
+    setTanggalMutasi(isPenginputLocked ? getTodayDateIso() : selectedDate);
     setIsAddMutationOpen(true);
   };
 
@@ -535,6 +540,10 @@ export const KasRekapView: React.FC<KasRekapViewProps> = ({
   };
 
   const openEditRecord = (record: JimpitanRecord) => {
+    if (isPenginputLocked && record.tanggal !== getTodayDateIso()) {
+      showNotice('Mode Penginput tidak dapat mengubah catatan tanggal sebelumnya.', 'error');
+      return;
+    }
     setEditingRecord(record);
     setEditRecNominal(record.nominal);
     setEditRecStatus(record.status);
@@ -557,10 +566,17 @@ export const KasRekapView: React.FC<KasRekapViewProps> = ({
       return;
     }
 
+    const today = getTodayDateIso();
+    const effectiveTanggal = isPenginputLocked ? today : (tanggalMutasi || selectedDate);
+
     if (editingMutation && onUpdateMutation) {
+      if (isPenginputLocked && editingMutation.tanggal !== today) {
+        showNotice('Mode Penginput tidak dapat mengubah transaksi tanggal sebelumnya.', 'error');
+        return;
+      }
       onUpdateMutation({
         ...editingMutation,
-        tanggal: tanggalMutasi,
+        tanggal: effectiveTanggal,
         jenis: jenisMutasi,
         nominal: Number(nominalMutasi),
         kategori: finalCategory,
@@ -569,7 +585,7 @@ export const KasRekapView: React.FC<KasRekapViewProps> = ({
       });
     } else {
       onAddMutation({
-        tanggal: tanggalMutasi || selectedDate,
+        tanggal: effectiveTanggal,
         jenis: jenisMutasi,
         nominal: Number(nominalMutasi),
         kategori: finalCategory,
@@ -586,6 +602,11 @@ export const KasRekapView: React.FC<KasRekapViewProps> = ({
   const handleSaveRecordEdit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingRecord || !onUpdateRecord) return;
+    if (isPenginputLocked && editingRecord.tanggal !== getTodayDateIso()) {
+      showNotice('Mode Penginput tidak dapat mengubah catatan tanggal sebelumnya.', 'error');
+      setEditingRecord(null);
+      return;
+    }
 
     const finalNominal = (editRecStatus === 'kosong' || editRecStatus === 'lewat') ? 0 : (Number(editRecNominal) || 0);
 
@@ -1306,10 +1327,24 @@ export const KasRekapView: React.FC<KasRekapViewProps> = ({
                   <input
                     type="date"
                     required
-                    value={tanggalMutasi}
-                    onChange={(e) => setTanggalMutasi(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl bg-stone-50 border border-stone-300 font-bold text-stone-900 text-xs outline-none"
+                    disabled={isPenginputLocked}
+                    min={isPenginputLocked ? liveToday : undefined}
+                    max={isPenginputLocked ? liveToday : undefined}
+                    value={isPenginputLocked ? liveToday : tanggalMutasi}
+                    onChange={(e) => {
+                      if (!isPenginputLocked) setTanggalMutasi(e.target.value);
+                    }}
+                    className={`w-full px-3 py-2 rounded-xl border font-bold text-stone-900 text-xs outline-none ${
+                      isPenginputLocked
+                        ? 'bg-sky-50 border-sky-200 text-sky-900 cursor-not-allowed'
+                        : 'bg-stone-50 border-stone-300'
+                    }`}
                   />
+                  {isPenginputLocked && (
+                    <span className="text-[10px] font-semibold text-sky-700 mt-0.5 block">
+                      Terkunci tanggal hari ini (real-time)
+                    </span>
+                  )}
                 </div>
 
                 <div>

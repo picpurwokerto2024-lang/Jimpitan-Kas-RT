@@ -51,7 +51,7 @@ export const Header: React.FC<HeaderProps> = ({
 }) => {
   const isOnline = useOnlineStatus();
   const liveToday = getTodayDateIso();
-  const isPastDate = selectedDate !== liveToday;
+  const isPastDate = appMode !== 'penginput' && selectedDate !== liveToday;
 
   return (
     <header className={`w-full ${theme.headerGradient} border-b ${theme.headerBorder} sticky top-0 z-30 shadow-md text-white transition-colors duration-300`} id="jimpitan-app-header">

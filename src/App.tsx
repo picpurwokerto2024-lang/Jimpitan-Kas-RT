@@ -389,9 +389,13 @@ export default function App() {
           // ignore
         }
       }
+      const today = getTodayDateIso();
+      setLiveToday(today);
+      setSelectedDateState(today);
       setAppMode('penginput');
       try {
         localStorage.setItem(STORAGE_KEYS.APP_MODE, 'penginput');
+        localStorage.setItem(STORAGE_KEYS.SELECTED_DATE, today);
       } catch (e) {
         // ignore
       }
@@ -428,6 +432,21 @@ export default function App() {
   const [selectedDate, setSelectedDateState] = useState<string>(() => getTodayDateIso());
 
   const setSelectedDate = (newDate: string | ((prev: string) => string)) => {
+    const today = getTodayDateIso();
+    if (appModeRef.current === 'penginput') {
+      const requested = typeof newDate === 'function' ? newDate(today) : newDate;
+      if (requested && requested !== today) {
+        showAppToast('Mode Penginput hanya bisa menginput di tanggal hari ini (real-time).', 'error');
+      }
+      setSelectedDateState(today);
+      try {
+        localStorage.setItem(STORAGE_KEYS.SELECTED_DATE, today);
+      } catch {
+        // ignore
+      }
+      return;
+    }
+
     setSelectedDateState((prev) => {
       const resolved = typeof newDate === 'function' ? newDate(prev) : newDate;
       try {
@@ -444,11 +463,16 @@ export default function App() {
       const freshToday = getTodayDateIso();
       setLiveToday((prevLive) => {
         if (prevLive !== freshToday) {
-          setSelectedDateState((prevSelected) => (prevSelected === prevLive ? freshToday : prevSelected));
+          setSelectedDateState((prevSelected) =>
+            appModeRef.current === 'penginput' || prevSelected === prevLive ? freshToday : prevSelected
+          );
           return freshToday;
         }
         return prevLive;
       });
+      if (appModeRef.current === 'penginput') {
+        setSelectedDateState((prev) => (prev !== freshToday ? freshToday : prev));
+      }
     };
 
     const onVisibility = () => {
@@ -467,13 +491,29 @@ export default function App() {
     };
   }, []);
 
+  // Ensure Mode Penginput is always locked to real-time today date
+  useEffect(() => {
+    if (appMode === 'penginput') {
+      const today = getTodayDateIso();
+      if (liveToday !== today) setLiveToday(today);
+      if (selectedDate !== today) {
+        setSelectedDateState(today);
+        try {
+          localStorage.setItem(STORAGE_KEYS.SELECTED_DATE, today);
+        } catch {
+          // ignore
+        }
+      }
+    }
+  }, [appMode, liveToday, selectedDate]);
+
   const handleResetToTodayDate = () => {
     const today = getTodayDateIso();
     setLiveToday(today);
     setSelectedDate(today);
   };
 
-  const isViewingPastDate = selectedDate !== liveToday;
+  const isViewingPastDate = appMode !== 'penginput' && selectedDate !== liveToday;
 
   // Cloud sync indicator state & non-blocking toast notifications
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
@@ -738,6 +778,9 @@ export default function App() {
           } catch {
             // ignore
           }
+          const today = getTodayDateIso();
+          setLiveToday(today);
+          setSelectedDateState(today);
           setPetugasNama(res.grant.officerName);
           setAppMode('penginput');
           setActiveTab('scan');
@@ -760,12 +803,16 @@ export default function App() {
       if (prevOfficerGrantIdRef.current !== activeOfficerGrant.id) {
         prevOfficerGrantIdRef.current = activeOfficerGrant.id;
         if (appMode === 'warga') {
+          const today = getTodayDateIso();
           try {
             localStorage.setItem(PENGINPUT_AUTH_SOURCE_KEY, 'device_grant');
             localStorage.setItem(STORAGE_KEYS.APP_MODE, 'penginput');
+            localStorage.setItem(STORAGE_KEYS.SELECTED_DATE, today);
           } catch {
             // ignore
           }
+          setLiveToday(today);
+          setSelectedDateState(today);
           setPetugasNama(activeOfficerGrant.officerName);
           setAppMode('penginput');
           setActiveTab('scan');
@@ -1407,6 +1454,12 @@ export default function App() {
 
   // Handlers for Jimpitan Records (Cloud Synchronized)
   const handleSaveRecord = async (record: Omit<JimpitanRecord, 'id' | 'createdAt'>) => {
+    const today = getTodayDateIso();
+    if (appModeRef.current === 'penginput' && record.tanggal !== today) {
+      showAppToast('Mode Penginput hanya diizinkan melakukan input pada tanggal hari ini (real-time).', 'error');
+      return;
+    }
+
     const existing = findExistingSameDayRecord(allRecords, record);
 
     const targetId = existing ? existing.id : buildRecordTargetId(record);
@@ -1451,6 +1504,12 @@ export default function App() {
   const handleSaveBatchRecords = async (records: Omit<JimpitanRecord, 'id' | 'createdAt'>[]) => {
     if (!records || records.length === 0) return;
 
+    const today = getTodayDateIso();
+    if (appModeRef.current === 'penginput' && records.some((r) => r.tanggal !== today)) {
+      showAppToast('Mode Penginput tidak dapat menginput data pada tanggal sebelumnya.', 'error');
+      return;
+    }
+
     const fullRecords: JimpitanRecord[] = records.map((r, i) => {
       const existing = findExistingSameDayRecord(allRecords, r);
       const targetId = existing ? existing.id : buildRecordTargetId(r);
@@ -1492,6 +1551,12 @@ export default function App() {
   };
 
   const handleUpdateRecord = async (updated: JimpitanRecord) => {
+    const today = getTodayDateIso();
+    if (appModeRef.current === 'penginput' && updated.tanggal !== today) {
+      showAppToast('Mode Penginput tidak dapat mengubah catatan tanggal sebelumnya.', 'error');
+      return;
+    }
+
     const normalized = normalizeJimpitanRecordData(updated, updated.id);
     upsertOutboxRecords([normalized]);
     setAllRecords((prev) => {
@@ -1509,6 +1574,14 @@ export default function App() {
 
   const handleDeleteRecord = async (recordId: string) => {
     if (!recordId) return;
+    if (appModeRef.current === 'penginput') {
+      const targetRec = allRecords.find((r) => r.id === recordId);
+      const today = getTodayDateIso();
+      if (targetRec && targetRec.tanggal !== today) {
+        showAppToast('Mode Penginput tidak dapat menghapus catatan tanggal sebelumnya.', 'error');
+        return;
+      }
+    }
     pendingDeletedRecordIdsRef.current.add(recordId);
     removeOutboxRecordIds([recordId]);
     setAllRecords((prev) => {
@@ -1737,6 +1810,11 @@ export default function App() {
 
   // Handlers for Mutations (Cloud Synchronized)
   const handleAddMutation = async (mut: Omit<KasMutation, 'id' | 'createdAt'>) => {
+    const today = getTodayDateIso();
+    if (appModeRef.current === 'penginput' && mut.tanggal !== today) {
+      showAppToast('Mode Penginput hanya dapat mencatat transaksi pada tanggal hari ini (real-time).', 'error');
+      return;
+    }
     const targetId = `mut-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`;
     const newMut = normalizeKasMutationData(
       {
@@ -1767,6 +1845,11 @@ export default function App() {
   };
 
   const handleUpdateMutation = async (updated: KasMutation) => {
+    const today = getTodayDateIso();
+    if (appModeRef.current === 'penginput' && updated.tanggal !== today) {
+      showAppToast('Mode Penginput tidak dapat mengubah transaksi tanggal sebelumnya.', 'error');
+      return;
+    }
     const normalized = normalizeKasMutationData(updated, updated.id);
     upsertOutboxMutations([normalized]);
     setKasMutations((prev) => {
@@ -2153,12 +2236,13 @@ export default function App() {
             sessionStatus={rondaSessions[selectedDate]}
             onOpenFinishModal={() => setIsFinishModalOpen(true)}
             allRecords={allRecords}
-            onSelectDate={setSelectedDate}
+            onSelectDate={appMode === 'penginput' ? undefined : setSelectedDate}
             onResetToToday={handleResetToTodayDate}
             settings={settings}
             activeReguName={activeRegu.nama}
             theme={themeState.theme}
             onBack={() => setIsModeSelectorOpen(true)}
+            appMode={appMode}
           />
         )}
 
@@ -2186,8 +2270,9 @@ export default function App() {
               lingkungan={settings.lingkungan}
               onOpenShareModal={handleOpenShareModal}
               onOpenFinishModal={() => setIsFinishModalOpen(true)}
-              onSelectDate={setSelectedDate}
+              onSelectDate={appMode === 'penginput' ? undefined : setSelectedDate}
               onResetToToday={handleResetToTodayDate}
+              appMode={appMode}
             />
           )}
 

@@ -399,8 +399,8 @@ export const ModeSelectorModal: React.FC<ModeSelectorModalProps> = ({
                   </div>
                   <p className="text-xs text-stone-600 font-medium mt-0.5">
                     {activeOfficerGrant
-                      ? `Perangkat HP ini diaktifkan langsung oleh Admin RT untuk petugas ${activeOfficerGrant.officerName} tanpa memasukkan PIN.`
-                      : 'Dikhususkan untuk petugas jimpitan & ronda keliling jaga malam.'}
+                      ? `Perangkat HP ini diaktifkan langsung oleh Admin RT untuk petugas ${activeOfficerGrant.officerName} tanpa memasukkan PIN (khusus input tanggal hari ini / real-time).`
+                      : 'Dikhususkan untuk petugas jimpitan & ronda keliling jaga malam (khusus input tanggal hari ini / real-time).'}
                   </p>
 
                   {/* Feature Tags for Penginput */}

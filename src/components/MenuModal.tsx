@@ -281,7 +281,7 @@ export const MenuModal: React.FC<MenuModalProps> = ({
             {/* Tanggal Ronda Picker */}
             <div className="flex items-center space-x-1.5 flex-wrap">
               <span className="font-extrabold text-[10px] uppercase text-stone-700">Tanggal:</span>
-              {onDateChange ? (
+              {onDateChange && appMode !== 'penginput' ? (
                 <div className="relative">
                   <input
                     type="date"
@@ -300,12 +300,19 @@ export const MenuModal: React.FC<MenuModalProps> = ({
                   </div>
                 </div>
               ) : (
-                <span className="font-bold text-stone-900 text-[11px] bg-white px-2 py-0.5 rounded-lg border border-stone-200">
-                  {formatDateDisplay(selectedDate)}
+                <span
+                  className="font-bold text-stone-900 text-[11px] bg-white px-2 py-0.5 rounded-lg border border-stone-200 inline-flex items-center space-x-1"
+                  title={appMode === 'penginput' ? 'Mode Penginput hanya aktif pada tanggal hari ini (real-time)' : undefined}
+                >
+                  {appMode === 'penginput' && <Lock className="w-2.5 h-2.5 text-sky-600" />}
+                  <span>{formatDateDisplay(appMode === 'penginput' ? getTodayDateIso() : selectedDate)}</span>
+                  {appMode === 'penginput' && (
+                    <span className="text-[9px] font-extrabold text-sky-700 bg-sky-50 px-1 rounded">Real-Time</span>
+                  )}
                 </span>
               )}
 
-              {selectedDate !== getTodayDateIso() && onDateChange && (
+              {appMode !== 'penginput' && selectedDate !== getTodayDateIso() && onDateChange && (
                 <button
                   type="button"
                   onClick={() => onDateChange(getTodayDateIso())}
