@@ -312,8 +312,8 @@ export const LaporanBulananWargaView: React.FC<LaporanBulananWargaViewProps> = (
           map.set(yr, { year: yr, totalKurang: 0, countWarga: 0 });
         }
         const entry = map.get(yr)!;
-        if (!b.isCoveredByCutoff && b.kurangNominal > 0) {
-          entry.totalKurang += b.kurangNominal;
+        if (!b.isCoveredByCutoff && b.sisaKurangNominal > 0) {
+          entry.totalKurang += b.sisaKurangNominal;
         }
       });
     });
@@ -337,7 +337,7 @@ export const LaporanBulananWargaView: React.FC<LaporanBulananWargaViewProps> = (
       // Year Filter for Piutang
       if (selectedTunggakanYearFilter !== 'semua') {
         const hasArrearsInYear = item.rincianBulanLampau.some(
-          (b) => !b.isCoveredByCutoff && String(b.year) === selectedTunggakanYearFilter && b.kurangNominal > 0
+          (b) => !b.isCoveredByCutoff && String(b.year) === selectedTunggakanYearFilter && b.sisaKurangNominal > 0
         );
         if (!hasArrearsInYear) return false;
       }
@@ -437,10 +437,10 @@ _Terima kasih atas partisipasi dan kepedulian Bpk/Ibu dalam mendukung kas jimpit
     }
 
     const phone = cleanWhatsAppPhone(detail.warga.nomorHp);
-    const unpaidMonths = detail.rincianBulanLampau.filter((b) => !b.isCoveredByCutoff && b.kurangNominal > 0);
+    const unpaidMonths = detail.rincianBulanLampau.filter((b) => !b.isCoveredByCutoff && b.sisaKurangNominal > 0);
     const rincianBulanText = unpaidMonths.length > 0
-      ? unpaidMonths.map((b) => `  • ${b.monthLabel}: -${formatRupiah(b.kurangNominal)} (Kurang bayar target ${formatRupiah(b.targetNominal)})`).join('\n')
-      : `  • Bulan Lalu (${tunggakanData.prevMonthLabel}): -${formatRupiah(detail.tunggakanBulanLalu)}`;
+      ? unpaidMonths.map((b) => `  • ${b.monthLabel}: -${formatRupiah(b.sisaKurangNominal)} (Kurang bayar target ${formatRupiah(b.targetNominal)})`).join('\n')
+      : `  • Bulan Lalu (${tunggakanData.prevMonthLabel}): -${formatRupiah(detail.sisaTunggakanLalu)}`;
 
     const text = `*RINCIAN TUNGGAKAN & TAGIHAN KAS JIMPITAN ${settings.namaRt.toUpperCase()}*
 *Periode Laporan:* ${activeMonthLabel}
@@ -1583,10 +1583,22 @@ _Data terhitung otomatis dan terintegrasi dalam buku kas & laporan jimpitan digi
                             <div className="text-[10px] text-stone-400 font-normal">
                               {detail.warga.blok || 'Blok A'} • RT {detail.warga.rt || settings.namaRt}
                             </div>
-                            {detail.rincianBulanLampau && detail.rincianBulanLampau.filter((b) => !b.isCoveredByCutoff && b.kurangNominal > 0).length > 0 && (
+                            {detail.rincianBulanLampau && detail.rincianBulanLampau.filter((b) => !b.isCoveredByCutoff && (b.sisaKurangNominal > 0 || b.isDilunasi)).length > 0 && (
                               <div className="flex flex-wrap gap-1 mt-1">
-                                {detail.rincianBulanLampau.filter((b) => !b.isCoveredByCutoff && b.kurangNominal > 0).map((b) => {
+                                {detail.rincianBulanLampau.filter((b) => !b.isCoveredByCutoff && (b.sisaKurangNominal > 0 || b.isDilunasi)).map((b) => {
                                   const isYearMatch = selectedTunggakanYearFilter !== 'semua' && String(b.year) === selectedTunggakanYearFilter;
+                                  if (b.isDilunasi) {
+                                    return (
+                                      <span
+                                        key={b.yearMonth}
+                                        className="inline-flex items-center px-1.5 py-0.5 rounded text-[9px] font-bold border bg-emerald-100 text-emerald-900 border-emerald-300"
+                                        title={`Target ${formatRupiah(b.targetNominal)}, terbayar ${formatRupiah(b.terbayarNominal)}, pelunasan +${formatRupiah(b.pelunasanAllocatedNominal)}`}
+                                      >
+                                        <span>{b.monthLabel}:</span>
+                                        <span className="text-emerald-700 font-black ml-0.5">LUNAS</span>
+                                      </span>
+                                    );
+                                  }
                                   return (
                                     <span
                                       key={b.yearMonth}
@@ -1595,10 +1607,10 @@ _Data terhitung otomatis dan terintegrasi dalam buku kas & laporan jimpitan digi
                                           ? 'bg-amber-300 border-amber-500 text-amber-950 font-black shadow-2xs'
                                           : 'bg-amber-100/90 text-amber-900 border-amber-200'
                                       }`}
-                                      title={`Target ${formatRupiah(b.targetNominal)}, terbayar ${formatRupiah(b.terbayarNominal)}`}
+                                      title={`Target ${formatRupiah(b.targetNominal)}, terbayar ${formatRupiah(b.terbayarNominal)}${b.pelunasanAllocatedNominal > 0 ? `, dicicil +${formatRupiah(b.pelunasanAllocatedNominal)}` : ''}`}
                                     >
                                       <span>{b.monthLabel}:</span>
-                                      <span className="text-rose-700 font-black ml-0.5">-{formatRupiah(b.kurangNominal)}</span>
+                                      <span className="text-rose-700 font-black ml-0.5">-{formatRupiah(b.sisaKurangNominal)}</span>
                                     </span>
                                   );
                                 })}
@@ -1924,6 +1936,9 @@ _Data terhitung otomatis dan terintegrasi dalam buku kas & laporan jimpitan digi
           sisaTunggakanLalu={selectedWargaForPelunasan.sisaTunggakanLalu}
           prevMonthLabel={tunggakanData.prevMonthLabel}
           activeMonthLabel={activeMonthLabel}
+          unpaidMonths={selectedWargaForPelunasan.rincianBulanLampau.filter(
+            (b) => !b.isCoveredByCutoff && b.sisaKurangNominal > 0
+          )}
           onAddMutation={onAddMutation}
           currentPetugas={currentPetugas}
           settings={settings}

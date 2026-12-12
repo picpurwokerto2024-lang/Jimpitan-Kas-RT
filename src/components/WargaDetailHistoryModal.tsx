@@ -15,7 +15,7 @@ import {
   MapPin,
   Wallet
 } from 'lucide-react';
-import { Warga, JimpitanRecord, AppSettings } from '../types';
+import { Warga, JimpitanRecord, AppSettings, KasMutation } from '../types';
 import {
   formatRupiah,
   formatTanggalIndo,
@@ -23,12 +23,14 @@ import {
   generateWhatsAppWargaMonthlyRecap
 } from '../utils/formatters';
 import { calculateWargaMonthDistribution, DailyStatus } from '../utils/jimpitanCalculations';
+import { calculateWargaPelunasanHistory } from '../utils/tunggakanCalculator';
 
 interface WargaDetailHistoryModalProps {
   isOpen: boolean;
   onClose: () => void;
   warga: Warga | null;
   allRecords: JimpitanRecord[];
+  kasMutations?: KasMutation[];
   selectedDate: string;
   settings: AppSettings;
 }
@@ -38,6 +40,7 @@ export const WargaDetailHistoryModal: React.FC<WargaDetailHistoryModalProps> = (
   onClose,
   warga,
   allRecords,
+  kasMutations = [],
   selectedDate,
   settings,
 }) => {
@@ -167,6 +170,24 @@ export const WargaDetailHistoryModal: React.FC<WargaDetailHistoryModalProps> = (
     return calculateWargaMonthDistribution(warga, allRecords, activeYearMonth, settings);
   }, [warga, allRecords, activeYearMonth, settings]);
 
+  // Pelunasan allocation & settled previous months calculation
+  const pelunasanHistory = useMemo(() => {
+    if (!warga) return null;
+    return calculateWargaPelunasanHistory(warga, allRecords, kasMutations, activeYearMonth, settings);
+  }, [warga, allRecords, kasMutations, activeYearMonth, settings]);
+
+  const activeMonthSettlement = pelunasanHistory?.activeMonthBreakdown ?? null;
+  const pelunasanForActiveMonth = activeMonthSettlement?.pelunasanAllocatedNominal ?? 0;
+  const pelunasanRecordsForActiveMonth = activeMonthSettlement?.pelunasanRecords ?? [];
+  const isSettledViaPelunasan = Boolean(activeMonthSettlement?.isDilunasi);
+  const settledMonths = pelunasanHistory?.settledMonths ?? [];
+  const pelunasanMutationsInActiveMonth = useMemo(() => {
+    if (!pelunasanHistory) return [];
+    return pelunasanHistory.matchingPelunasanMutations.filter(
+      (m) => m.tanggal && m.tanggal.startsWith(activeYearMonth)
+    );
+  }, [pelunasanHistory, activeYearMonth]);
+
   const daysInMonth = monthDistribution?.daysInMonth ?? 30;
   const nominalDefault = monthDistribution?.tarifHarian ?? 1000;
   const targetMurniBulan = monthDistribution?.targetMurniBulan ?? 30000;
@@ -174,9 +195,12 @@ export const WargaDetailHistoryModal: React.FC<WargaDetailHistoryModalProps> = (
   const targetBulan = monthDistribution?.targetBulan ?? 30000;
   const totalPaidThisMonth = monthDistribution?.totalTerbayar ?? 0;
   const distinctDaysPaidThisMonth = monthDistribution?.countPaidDays ?? 0;
-  const nominalKurang = monthDistribution?.nominalKurang ?? 0;
+  const rawNominalKurang = monthDistribution?.nominalKurang ?? 0;
+  const nominalKurang = isSettledViaPelunasan
+    ? 0
+    : Math.max(0, rawNominalKurang - pelunasanForActiveMonth);
   const nominalLebih = monthDistribution?.nominalLebih ?? 0;
-  const isMonthlyLunas = monthDistribution?.isLunas ?? false;
+  const isMonthlyLunas = Boolean((monthDistribution?.isLunas ?? false) || isSettledViaPelunasan);
   const dailyDistributionList = monthDistribution?.dailyList ?? [];
 
   // Map daily distribution by dateIso
@@ -188,7 +212,11 @@ export const WargaDetailHistoryModal: React.FC<WargaDetailHistoryModalProps> = (
     return map;
   }, [dailyDistributionList]);
 
-  const paymentPercentage = daysInMonth > 0 ? Math.round((distinctDaysPaidThisMonth / daysInMonth) * 100) : 0;
+  const paymentPercentage = isSettledViaPelunasan
+    ? 100
+    : daysInMonth > 0
+    ? Math.round((distinctDaysPaidThisMonth / daysInMonth) * 100)
+    : 0;
 
   // Status for today (selectedDate)
   const isPaidToday = useMemo(() => {
@@ -201,18 +229,29 @@ export const WargaDetailHistoryModal: React.FC<WargaDetailHistoryModalProps> = (
   const waShareUrl = useMemo(() => {
     if (!warga) return '';
     const phone = cleanWhatsAppPhone(warga.nomorHp);
+    const totalForRecap = totalPaidThisMonth + pelunasanForActiveMonth;
+    const daysForRecap = isSettledViaPelunasan ? daysInMonth : distinctDaysPaidThisMonth;
     const encodedText = generateWhatsAppWargaMonthlyRecap(
       warga,
       activeMonthLabel,
-      totalPaidThisMonth,
-      distinctDaysPaidThisMonth,
+      totalForRecap,
+      daysForRecap,
       daysInMonth,
       settings.namaRt,
       settings.namaRw,
       settings.lingkungan
     );
     return phone ? `https://wa.me/${phone}?text=${encodedText}` : `https://wa.me/?text=${encodedText}`;
-  }, [warga, activeMonthLabel, totalPaidThisMonth, distinctDaysPaidThisMonth, daysInMonth, settings]);
+  }, [
+    warga,
+    activeMonthLabel,
+    totalPaidThisMonth,
+    pelunasanForActiveMonth,
+    isSettledViaPelunasan,
+    distinctDaysPaidThisMonth,
+    daysInMonth,
+    settings,
+  ]);
 
   // Construct Calendar Grid Days
   const calendarDays = useMemo(() => {
@@ -273,7 +312,11 @@ export const WargaDetailHistoryModal: React.FC<WargaDetailHistoryModalProps> = (
                 <h2 className="font-black text-stone-900 text-sm sm:text-lg truncate leading-tight">
                   {warga.nama}
                 </h2>
-                {isPaidToday ? (
+                {isSettledViaPelunasan ? (
+                  <span className="px-2.5 py-0.5 rounded-md bg-emerald-600 text-white text-[10px] font-black uppercase tracking-wider shrink-0">
+                    LUNAS • {activeMonthLabel}
+                  </span>
+                ) : isPaidToday ? (
                   <span className="px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-900 border border-emerald-200 text-[10px] font-black uppercase tracking-wider shrink-0">
                     Hari Ini Lunas
                   </span>
@@ -345,19 +388,32 @@ export const WargaDetailHistoryModal: React.FC<WargaDetailHistoryModalProps> = (
                     Bulan Ini
                   </span>
                   <div className="text-sm sm:text-base font-black text-sky-700 tabular-nums truncate">
-                    {formatRupiah(totalPaidThisMonth)}
+                    {formatRupiah(totalPaidThisMonth + pelunasanForActiveMonth)}
                   </div>
-                  <span className="text-[10.5px] text-stone-500 font-semibold block tabular-nums">
-                    {distinctDaysPaidThisMonth}/{daysInMonth} Hari
-                  </span>
+                  {pelunasanForActiveMonth > 0 ? (
+                    <span className="text-[10px] text-emerald-700 font-extrabold block truncate">
+                      Termasuk Pelunasan +{formatRupiah(pelunasanForActiveMonth)}
+                    </span>
+                  ) : (
+                    <span className="text-[10.5px] text-stone-500 font-semibold block tabular-nums">
+                      {distinctDaysPaidThisMonth}/{daysInMonth} Hari
+                    </span>
+                  )}
                 </div>
 
                 <div className="p-3 sm:p-3.5 rounded-2xl bg-white border border-stone-200 shadow-2xs space-y-1">
                   <span className="text-[10px] font-extrabold uppercase text-stone-500 tracking-wider block">
                     Partisipasi
                   </span>
-                  <div className="text-sm sm:text-base font-black text-emerald-700 tabular-nums truncate">
-                    {paymentPercentage}%
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <span className="text-sm sm:text-base font-black text-emerald-700 tabular-nums truncate">
+                      {paymentPercentage}%
+                    </span>
+                    {isSettledViaPelunasan && (
+                      <span className="px-1.5 py-0.5 rounded bg-emerald-600 text-white text-[9px] font-black uppercase">
+                        LUNAS
+                      </span>
+                    )}
                   </div>
                   <div className="w-full bg-stone-100 h-1.5 rounded-full overflow-hidden mt-1.5">
                     <div
@@ -410,12 +466,31 @@ export const WargaDetailHistoryModal: React.FC<WargaDetailHistoryModalProps> = (
                   </div>
                 </div>
 
-                {!isMonthlyLunas && nominalKurang > 0 && (
-                  <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-900 flex items-center justify-between">
-                    <span className="font-bold">Sisa Kurang Bulan Ini:</span>
+                {isSettledViaPelunasan ? (
+                  <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-300 text-xs text-emerald-950 flex items-center justify-between gap-2">
+                    <div className="flex items-center space-x-1.5 min-w-0">
+                      <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                      <span className="font-extrabold truncate">
+                        Status {activeMonthLabel} (Dilunasi +{formatRupiah(pelunasanForActiveMonth)})
+                      </span>
+                    </div>
+                    <span className="px-2 py-0.5 rounded-md bg-emerald-600 text-white text-[10px] font-black uppercase tracking-wider shrink-0">
+                      LUNAS
+                    </span>
+                  </div>
+                ) : !isMonthlyLunas && nominalKurang > 0 ? (
+                  <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-900 flex items-center justify-between gap-2">
+                    <div>
+                      <span className="font-bold block">Sisa Kurang Bulan Ini:</span>
+                      {pelunasanForActiveMonth > 0 && (
+                        <span className="text-[10px] text-emerald-700 font-bold block">
+                          Sudah dicicil pelunasan +{formatRupiah(pelunasanForActiveMonth)}
+                        </span>
+                      )}
+                    </div>
                     <strong className="font-black tabular-nums">{formatRupiah(nominalKurang)}</strong>
                   </div>
-                )}
+                ) : null}
 
                 {warga.nomorHp && (
                   <div className="pt-1 flex items-center justify-between text-xs border-t border-stone-100">
@@ -434,6 +509,95 @@ export const WargaDetailHistoryModal: React.FC<WargaDetailHistoryModalProps> = (
                 )}
               </div>
 
+              {/* Pelunasan Tunggakan Bulan Sebelumnya: LUNAS Banner for activeYearMonth */}
+              {isSettledViaPelunasan && (
+                <div className="bg-emerald-50 border border-emerald-300 rounded-2xl p-3.5 flex items-start space-x-2.5 shadow-2xs">
+                  <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
+                  <div className="text-xs text-emerald-950 leading-relaxed flex-1">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <span className="font-black text-emerald-950">
+                        Tunggakan {activeMonthLabel} Sudah Dilunasi
+                      </span>
+                      <span className="px-2 py-0.5 rounded-md bg-emerald-600 text-white text-[10px] font-black uppercase tracking-wider">
+                        LUNAS
+                      </span>
+                    </div>
+                    <p className="text-emerald-900/90 text-[11.5px] mt-1">
+                      Kekurangan jimpitan sebesar{' '}
+                      <strong className="tabular-nums">{formatRupiah(pelunasanForActiveMonth)}</strong> pada periode{' '}
+                      <strong>{activeMonthLabel}</strong> telah dilunasi melalui pembayaran tunggakan.
+                    </p>
+                    {pelunasanRecordsForActiveMonth.length > 0 && (
+                      <div className="mt-2 space-y-1">
+                        {pelunasanRecordsForActiveMonth.map((pm, idx) => (
+                          <div
+                            key={pm.id || idx}
+                            className="text-[11px] bg-white/85 border border-emerald-200 rounded-xl px-2.5 py-1.5 text-emerald-900 flex items-center justify-between gap-2 flex-wrap"
+                          >
+                            <span>
+                              <strong>{formatTanggalIndo(pm.tanggal)}</strong> · Petugas: {pm.petugas || 'Pengurus RT'}
+                            </span>
+                            <span className="font-black text-emerald-700 tabular-nums">
+                              +{formatRupiah(pm.nominal)}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* Riwayat Bulan Sebelumnya yang Sudah Dilunasi (LUNAS) */}
+              {settledMonths.length > 0 && (
+                <div className="bg-white border border-emerald-200 rounded-2xl p-3.5 space-y-2 shadow-2xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-black uppercase tracking-wider text-emerald-800 flex items-center gap-1.5">
+                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                      <span>Riwayat Pelunasan Bulan Sebelumnya</span>
+                    </span>
+                    <span className="px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800 text-[10px] font-black">
+                      {settledMonths.length} Bulan LUNAS
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {settledMonths.map((sb) => {
+                      const isCurrentViewed = sb.yearMonth === activeYearMonth;
+                      return (
+                        <button
+                          key={sb.yearMonth}
+                          type="button"
+                          onClick={() => {
+                            setActiveYearMonth(sb.yearMonth);
+                            setSelectedDayDetail(null);
+                          }}
+                          className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold border flex items-center gap-1.5 transition-all cursor-pointer ${
+                            isCurrentViewed
+                              ? 'bg-emerald-600 text-white border-emerald-700 shadow-2xs'
+                              : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border-emerald-200'
+                          }`}
+                          title={`Klik untuk membuka kalender ${sb.monthLabel}`}
+                        >
+                          <span>{sb.monthLabel}</span>
+                          <span
+                            className={`px-1.5 py-0.5 rounded text-[9.5px] font-black uppercase ${
+                              isCurrentViewed
+                                ? 'bg-white/20 text-white'
+                                : 'bg-emerald-600 text-white'
+                            }`}
+                          >
+                            LUNAS
+                          </span>
+                          <span className={`tabular-nums text-[10px] ${isCurrentViewed ? 'text-emerald-100' : 'text-emerald-700'}`}>
+                            (+{formatRupiah(sb.pelunasanAllocatedNominal)})
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
               {/* Surplus Carry-Over Banner */}
               {potonganSurplus > 0 && (
                 <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-3.5 flex items-start space-x-2.5 shadow-2xs">
@@ -448,7 +612,7 @@ export const WargaDetailHistoryModal: React.FC<WargaDetailHistoryModalProps> = (
               )}
 
               {/* Advance / Monthly Target Completed Banner */}
-              {isMonthlyLunas && nominalDefault > 0 && (
+              {isMonthlyLunas && !isSettledViaPelunasan && nominalDefault > 0 && (
                 <div className="bg-amber-50 border border-amber-200 rounded-2xl p-3.5 flex items-start space-x-2.5 shadow-2xs">
                   <Award className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
                   <div className="text-xs">
@@ -711,7 +875,7 @@ export const WargaDetailHistoryModal: React.FC<WargaDetailHistoryModalProps> = (
                           : 'text-stone-600 hover:text-stone-900'
                       }`}
                     >
-                      Riwayat Transaksi ({monthRecords.length})
+                      Riwayat Transaksi ({monthRecords.length + pelunasanMutationsInActiveMonth.length})
                     </button>
                   </div>
 
@@ -775,10 +939,10 @@ export const WargaDetailHistoryModal: React.FC<WargaDetailHistoryModalProps> = (
                     </div>
                   )}
 
-                  {/* SubTab 2: Raw Records */}
+                  {/* SubTab 2: Raw Records & Pelunasan Mutations */}
                   {listViewSubTab === 'raw' && (
                     <div className="space-y-2">
-                      {monthRecords.length === 0 ? (
+                      {monthRecords.length === 0 && pelunasanMutationsInActiveMonth.length === 0 ? (
                         <div className="p-10 text-center bg-stone-50 rounded-2xl border border-dashed border-stone-200 space-y-2">
                           <FileText className="w-9 h-9 text-stone-300 mx-auto" />
                           <p className="text-xs font-bold text-stone-700">
@@ -786,43 +950,88 @@ export const WargaDetailHistoryModal: React.FC<WargaDetailHistoryModalProps> = (
                           </p>
                         </div>
                       ) : (
-                        monthRecords
-                          .slice()
-                          .sort((a, b) => b.tanggal.localeCompare(a.tanggal) || (b.createdAt || 0) - (a.createdAt || 0))
-                          .map((rec, idx) => (
-                            <div
-                              key={rec.id || idx}
-                              className="p-3.5 rounded-2xl bg-white border border-stone-200 hover:border-sky-300 transition-all flex items-center justify-between gap-2.5 shadow-2xs"
-                            >
-                              <div className="flex items-center space-x-3 min-w-0">
-                                <div className="w-9 h-9 rounded-xl bg-sky-100 text-sky-800 font-black flex items-center justify-center text-xs shrink-0 tabular-nums">
-                                  {rec.tanggal.split('-')[2] || '•'}
-                                </div>
-                                <div className="min-w-0">
-                                  <h6 className="font-extrabold text-stone-900 text-xs sm:text-sm truncate">
-                                    {formatTanggalIndo(rec.tanggal)}
-                                  </h6>
-                                  <p className="text-[11px] text-stone-500 truncate">
-                                    {rec.waktu || '22:00'} WIB · {rec.reguNama} ({rec.petugas || '-'})
-                                  </p>
-                                  {rec.catatan && (
-                                    <p className="text-[11px] text-amber-800 font-medium truncate mt-0.5">
-                                      Catatan: {rec.catatan}
+                        <>
+                          {pelunasanMutationsInActiveMonth
+                            .slice()
+                            .sort((a, b) => b.tanggal.localeCompare(a.tanggal) || (b.createdAt || 0) - (a.createdAt || 0))
+                            .map((pm, idx) => (
+                              <div
+                                key={pm.id || `pelunasan-${idx}`}
+                                className="p-3.5 rounded-2xl bg-emerald-50/80 border border-emerald-200 flex items-center justify-between gap-2.5 shadow-2xs"
+                              >
+                                <div className="flex items-center space-x-3 min-w-0">
+                                  <div className="w-9 h-9 rounded-xl bg-emerald-600 text-white font-black flex items-center justify-center text-xs shrink-0 tabular-nums">
+                                    {pm.tanggal.split('-')[2] || '✓'}
+                                  </div>
+                                  <div className="min-w-0">
+                                    <div className="flex items-center gap-1.5 flex-wrap">
+                                      <h6 className="font-extrabold text-emerald-950 text-xs sm:text-sm truncate">
+                                        {formatTanggalIndo(pm.tanggal)}
+                                      </h6>
+                                      <span className="px-1.5 py-0.5 rounded bg-emerald-600 text-white text-[9px] font-black uppercase">
+                                        Pelunasan Bulan Sebelumnya
+                                      </span>
+                                    </div>
+                                    <p className="text-[11px] text-emerald-800 truncate">
+                                      Petugas: {pm.petugas || 'Pengurus RT'} · {pm.kategori}
                                     </p>
-                                  )}
+                                    {pm.keterangan && (
+                                      <p className="text-[11px] text-emerald-900/80 font-medium truncate mt-0.5">
+                                        {pm.keterangan.replace(/\s*\[bulan:[^\]]+\]/gi, '').replace(/\s*\[[^\]]+\]\s*$/g, '')}
+                                      </p>
+                                    )}
+                                  </div>
+                                </div>
+
+                                <div className="text-right shrink-0">
+                                  <span className="font-black text-emerald-700 text-xs sm:text-sm block tabular-nums">
+                                    +{formatRupiah(pm.nominal)}
+                                  </span>
+                                  <span className="text-[9.5px] font-black text-emerald-700 uppercase">
+                                    LUNAS
+                                  </span>
                                 </div>
                               </div>
+                            ))}
 
-                              <div className="text-right shrink-0">
-                                <span className="font-black text-sky-700 text-xs sm:text-sm block tabular-nums">
-                                  {formatRupiah(rec.nominal)}
-                                </span>
-                                <span className="text-[9.5px] font-bold text-emerald-700 uppercase">
-                                  LUNAS
-                                </span>
+                          {monthRecords
+                            .slice()
+                            .sort((a, b) => b.tanggal.localeCompare(a.tanggal) || (b.createdAt || 0) - (a.createdAt || 0))
+                            .map((rec, idx) => (
+                              <div
+                                key={rec.id || idx}
+                                className="p-3.5 rounded-2xl bg-white border border-stone-200 hover:border-sky-300 transition-all flex items-center justify-between gap-2.5 shadow-2xs"
+                              >
+                                <div className="flex items-center space-x-3 min-w-0">
+                                  <div className="w-9 h-9 rounded-xl bg-sky-100 text-sky-800 font-black flex items-center justify-center text-xs shrink-0 tabular-nums">
+                                    {rec.tanggal.split('-')[2] || '•'}
+                                  </div>
+                                  <div className="min-w-0">
+                                    <h6 className="font-extrabold text-stone-900 text-xs sm:text-sm truncate">
+                                      {formatTanggalIndo(rec.tanggal)}
+                                    </h6>
+                                    <p className="text-[11px] text-stone-500 truncate">
+                                      {rec.waktu || '22:00'} WIB · {rec.reguNama} ({rec.petugas || '-'})
+                                    </p>
+                                    {rec.catatan && (
+                                      <p className="text-[11px] text-amber-800 font-medium truncate mt-0.5">
+                                        Catatan: {rec.catatan}
+                                      </p>
+                                    )}
+                                  </div>
+                                </div>
+
+                                <div className="text-right shrink-0">
+                                  <span className="font-black text-sky-700 text-xs sm:text-sm block tabular-nums">
+                                    {formatRupiah(rec.nominal)}
+                                  </span>
+                                  <span className="text-[9.5px] font-bold text-emerald-700 uppercase">
+                                    LUNAS
+                                  </span>
+                                </div>
                               </div>
-                            </div>
-                          ))
+                            ))}
+                        </>
                       )}
                     </div>
                   )}

@@ -233,7 +233,7 @@ export const RekapPiutangView: React.FC<RekapPiutangViewProps> = ({
           const monthArrears = item.rincianBulanLampau.find(
             (b) => b.yearMonth === tunggakanMonthFilter && !b.isCoveredByCutoff
           );
-          if (!hasSearchQuery && (!monthArrears || monthArrears.kurangNominal <= 0)) return false;
+          if (!hasSearchQuery && (!monthArrears || monthArrears.sisaKurangNominal <= 0)) return false;
           if (hasSearchQuery && !monthArrears && !includeActiveMonth) return false;
         }
       }
@@ -241,7 +241,7 @@ export const RekapPiutangView: React.FC<RekapPiutangViewProps> = ({
       // 3. Year Filter
       if (tunggakanYearFilter !== 'semua') {
         const hasPastArrearsInYear = item.rincianBulanLampau.some(
-          (b) => !b.isCoveredByCutoff && String(b.year) === tunggakanYearFilter && (hasSearchQuery || b.kurangNominal > 0)
+          (b) => !b.isCoveredByCutoff && String(b.year) === tunggakanYearFilter && (hasSearchQuery || b.sisaKurangNominal > 0)
         );
         const hasActiveArrearsInYear =
           includeActiveMonth && activeYr === tunggakanYearFilter && (hasSearchQuery || item.kurangBulanIni > 0);
@@ -322,7 +322,7 @@ export const RekapPiutangView: React.FC<RekapPiutangViewProps> = ({
 
     const effSisa = getEffectiveSisa(detail);
     const unpaidMonths = detail.rincianBulanLampau.filter(
-      (b) => b.kurangNominal > 0 && !b.isCoveredByCutoff
+      (b) => b.sisaKurangNominal > 0 && !b.isCoveredByCutoff
     );
 
     const lines: string[] = [];
@@ -333,10 +333,14 @@ export const RekapPiutangView: React.FC<RekapPiutangViewProps> = ({
               b.potonganSurplusNominal
             )}]`
           : '';
+      const cicilanNote =
+        b.pelunasanAllocatedNominal > 0
+          ? ` [Sudah dicicil ${formatRupiah(b.pelunasanAllocatedNominal)}]`
+          : '';
       lines.push(
         `• ${b.monthLabel}: Terbayar ${formatRupiah(b.terbayarNominal)} dari Target ${formatRupiah(
           b.targetNominal
-        )}${surplusNote} (Kurang -${formatRupiah(b.kurangNominal)})`
+        )}${surplusNote}${cicilanNote} (Kurang -${formatRupiah(b.sisaKurangNominal)})`
       );
     });
 
@@ -794,7 +798,7 @@ export const RekapPiutangView: React.FC<RekapPiutangViewProps> = ({
               includeActiveMonth &&
               (tunggakanYearFilter === 'semua' || activeYearMonth.startsWith(tunggakanYearFilter));
             const selectedYearTotalKurang =
-              selectedYearMonths.reduce((acc, curr) => acc + curr.kurangNominal, 0) +
+              selectedYearMonths.reduce((acc, curr) => acc + curr.sisaKurangNominal, 0) +
               (activeYearMatches ? item.kurangBulanIni : 0);
 
             return (
@@ -952,7 +956,7 @@ export const RekapPiutangView: React.FC<RekapPiutangViewProps> = ({
                       {item.rincianBulanLampau.map((rb) => {
                         const isThisYearFiltered =
                           tunggakanYearFilter !== 'semua' && String(rb.year) === tunggakanYearFilter;
-                        const effectiveKurang = rb.isCoveredByCutoff ? 0 : rb.kurangNominal;
+                        const effectiveKurang = rb.isCoveredByCutoff ? 0 : rb.sisaKurangNominal;
 
                         return (
                           <div
@@ -975,6 +979,9 @@ export const RekapPiutangView: React.FC<RekapPiutangViewProps> = ({
                                   ? ` (-Surplus ${formatRupiah(rb.potonganSurplusNominal)})`
                                   : ''}{' '}
                                 • Masuk {formatRupiah(rb.terbayarNominal)}
+                                {rb.pelunasanAllocatedNominal > 0
+                                  ? ` • Pelunasan +${formatRupiah(rb.pelunasanAllocatedNominal)}`
+                                  : ''}
                               </span>
                             </div>
                             <span
@@ -984,6 +991,8 @@ export const RekapPiutangView: React.FC<RekapPiutangViewProps> = ({
                             >
                               {rb.isCoveredByCutoff && rb.kurangNominal > 0
                                 ? 'Pemutihan'
+                                : rb.isDilunasi
+                                ? 'LUNAS'
                                 : effectiveKurang > 0
                                 ? `-${formatRupiah(effectiveKurang)}`
                                 : rb.lebihNominal > 0
@@ -1161,6 +1170,9 @@ export const RekapPiutangView: React.FC<RekapPiutangViewProps> = ({
               : tunggakanRekap.prevMonthLabel
           }
           activeMonthLabel={tunggakanRekap.activeMonthLabel}
+          unpaidMonths={selectedWargaForPelunasan.rincianBulanLampau.filter(
+            (b) => !b.isCoveredByCutoff && b.sisaKurangNominal > 0
+          )}
           onAddMutation={async (mut) => {
             onAddMutation(mut);
             setSelectedWargaForPelunasan(null);

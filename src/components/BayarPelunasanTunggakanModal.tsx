@@ -13,8 +13,9 @@ import {
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { Warga, KasMutation, AppSettings } from '../types';
-import { formatRupiah, formatTanggalIndo } from '../utils/formatters';
+import { formatRupiah } from '../utils/formatters';
 import { soundFx } from '../utils/audio';
+import { MonthArrearsBreakdown } from '../utils/tunggakanCalculator';
 
 interface BayarPelunasanTunggakanModalProps {
   isOpen: boolean;
@@ -24,6 +25,7 @@ interface BayarPelunasanTunggakanModalProps {
   sisaTunggakanLalu: number;
   prevMonthLabel: string;
   activeMonthLabel: string;
+  unpaidMonths?: MonthArrearsBreakdown[];
   onAddMutation: (mut: Omit<KasMutation, 'id' | 'createdAt'>) => Promise<void>;
   currentPetugas: string;
   settings: AppSettings;
@@ -37,11 +39,19 @@ export const BayarPelunasanTunggakanModal: React.FC<BayarPelunasanTunggakanModal
   sisaTunggakanLalu = 0,
   prevMonthLabel = 'Bulan Lalu',
   activeMonthLabel = 'Bulan Ini',
+  unpaidMonths = [],
   onAddMutation,
   currentPetugas,
   settings,
 }) => {
+  const sortedUnpaidMonths = [...unpaidMonths]
+    .filter((m) => (m.sisaKurangNominal ?? m.kurangNominal) > 0)
+    .sort((a, b) => a.yearMonth.localeCompare(b.yearMonth));
+
   const safeSisa = typeof sisaTunggakanLalu === 'number' ? sisaTunggakanLalu : 0;
+  const [selectedYearMonths, setSelectedYearMonths] = useState<string[]>(() =>
+    sortedUnpaidMonths.map((m) => m.yearMonth)
+  );
   const [nominal, setNominal] = useState<number>(safeSisa > 0 ? safeSisa : 10000);
   const [tanggal, setTanggal] = useState<string>(new Date().toISOString().split('T')[0]);
   const [petugas, setPetugas] = useState<string>(currentPetugas || 'Bendahara RT');
@@ -50,12 +60,43 @@ export const BayarPelunasanTunggakanModal: React.FC<BayarPelunasanTunggakanModal
   const [errorMessage, setErrorMessage] = useState<string>('');
 
   useEffect(() => {
+    const initialMonths = [...unpaidMonths]
+      .filter((m) => (m.sisaKurangNominal ?? m.kurangNominal) > 0)
+      .sort((a, b) => a.yearMonth.localeCompare(b.yearMonth))
+      .map((m) => m.yearMonth);
+    setSelectedYearMonths(initialMonths);
     const nextSisa = typeof sisaTunggakanLalu === 'number' ? sisaTunggakanLalu : 0;
     setNominal(nextSisa > 0 ? nextSisa : 10000);
     setErrorMessage('');
   }, [sisaTunggakanLalu, warga?.id, isOpen]);
 
   if (!isOpen || !warga) return null;
+
+  const selectedMonthObjs = sortedUnpaidMonths.filter((m) =>
+    selectedYearMonths.includes(m.yearMonth)
+  );
+  const selectedTotalNominal = selectedMonthObjs.reduce(
+    (sum, m) => sum + (m.sisaKurangNominal ?? m.kurangNominal ?? 0),
+    0
+  );
+  const effectiveTargetNominal =
+    sortedUnpaidMonths.length > 0 && selectedTotalNominal > 0
+      ? selectedTotalNominal
+      : safeSisa;
+
+  const handleToggleMonth = (ym: string) => {
+    const exists = selectedYearMonths.includes(ym);
+    const next = exists
+      ? selectedYearMonths.filter((item) => item !== ym)
+      : [...selectedYearMonths, ym].sort();
+    setSelectedYearMonths(next);
+    const nextSum = sortedUnpaidMonths
+      .filter((m) => next.includes(m.yearMonth))
+      .reduce((sum, m) => sum + (m.sisaKurangNominal ?? m.kurangNominal ?? 0), 0);
+    if (nextSum > 0) {
+      setNominal(nextSum);
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -67,9 +108,17 @@ export const BayarPelunasanTunggakanModal: React.FC<BayarPelunasanTunggakanModal
     setErrorMessage('');
     setIsSubmitting(true);
     try {
+      const targetMonthsLabel =
+        selectedMonthObjs.length > 0
+          ? selectedMonthObjs.map((m) => m.monthLabel).join(', ')
+          : prevMonthLabel;
+      const monthTag =
+        selectedMonthObjs.length > 0
+          ? ` [bulan:${selectedMonthObjs.map((m) => m.yearMonth).join(',')}]`
+          : '';
       const defaultKet = catatan.trim()
-        ? `Pelunasan tunggakan bulan ${prevMonthLabel} No. ${warga.nomorRumah} - ${warga.nama} (${catatan.trim()}) [${warga.id}]`
-        : `Pelunasan tunggakan jimpitan bulan ${prevMonthLabel} No. ${warga.nomorRumah} - ${warga.nama} [${warga.id}]`;
+        ? `Pelunasan tunggakan bulan ${targetMonthsLabel} No. ${warga.nomorRumah} - ${warga.nama} (${catatan.trim()})${monthTag} [${warga.id}]`
+        : `Pelunasan tunggakan jimpitan bulan ${targetMonthsLabel} No. ${warga.nomorRumah} - ${warga.nama}${monthTag} [${warga.id}]`;
 
       const newMutation: Omit<KasMutation, 'id' | 'createdAt'> = {
         tanggal,
@@ -170,6 +219,39 @@ export const BayarPelunasanTunggakanModal: React.FC<BayarPelunasanTunggakanModal
             </div>
           )}
 
+          {/* Pilihan Bulan yang Dilunasi (Jika > 0 bulan lampau teridentifikasi) */}
+          {sortedUnpaidMonths.length > 0 && (
+            <div className="space-y-1.5">
+              <label className="text-xs font-bold text-stone-700 block">
+                Bulan yang Dilunasi ({selectedMonthObjs.length} dipilih):
+              </label>
+              <div className="flex flex-wrap gap-1.5">
+                {sortedUnpaidMonths.map((m) => {
+                  const isChecked = selectedYearMonths.includes(m.yearMonth);
+                  const monthSisa = m.sisaKurangNominal ?? m.kurangNominal;
+                  return (
+                    <button
+                      key={m.yearMonth}
+                      type="button"
+                      onClick={() => handleToggleMonth(m.yearMonth)}
+                      className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold border flex items-center space-x-1.5 transition-all cursor-pointer ${
+                        isChecked
+                          ? 'bg-emerald-600 text-white border-emerald-700 shadow-2xs'
+                          : 'bg-stone-50 text-stone-700 border-stone-200 hover:bg-stone-100'
+                      }`}
+                    >
+                      {isChecked && <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />}
+                      <span>{m.monthLabel}</span>
+                      <span className={isChecked ? 'text-emerald-100 font-black' : 'text-rose-700 font-black'}>
+                        ({formatRupiah(monthSisa)})
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           {/* Form Fields */}
           <div className="space-y-3">
             {/* Nominal */}
@@ -186,20 +268,20 @@ export const BayarPelunasanTunggakanModal: React.FC<BayarPelunasanTunggakanModal
                 className="w-full px-3.5 py-2.5 rounded-xl bg-stone-50 border border-stone-300 text-base font-black text-emerald-900 outline-none focus:ring-2 focus:ring-emerald-500"
                 required
               />
-              <div className="flex items-center space-x-2 pt-1">
+              <div className="flex items-center space-x-2 pt-1 flex-wrap gap-y-1">
                 <button
                   type="button"
-                  onClick={() => setNominal(sisaTunggakanLalu)}
+                  onClick={() => setNominal(effectiveTargetNominal)}
                   className="px-2 py-1 rounded-lg bg-emerald-100 hover:bg-emerald-200 text-emerald-800 text-[10px] font-bold cursor-pointer transition-colors"
                 >
-                  Lunasi Penuh ({formatRupiah(sisaTunggakanLalu)})
+                  Lunasi {selectedMonthObjs.length > 0 && selectedMonthObjs.length < sortedUnpaidMonths.length ? 'Bulan Terpilih' : 'Penuh'} ({formatRupiah(effectiveTargetNominal)})
                 </button>
                 <button
                   type="button"
-                  onClick={() => setNominal(Math.round(sisaTunggakanLalu / 2))}
+                  onClick={() => setNominal(Math.round(effectiveTargetNominal / 2))}
                   className="px-2 py-1 rounded-lg bg-stone-100 hover:bg-stone-200 text-stone-700 text-[10px] font-bold cursor-pointer transition-colors"
                 >
-                  Cicil 50% ({formatRupiah(Math.round(sisaTunggakanLalu / 2))})
+                  Cicil 50% ({formatRupiah(Math.round(effectiveTargetNominal / 2))})
                 </button>
               </div>
             </div>

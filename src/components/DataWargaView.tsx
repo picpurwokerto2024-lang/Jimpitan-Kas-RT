@@ -37,6 +37,7 @@ import { InputJimpitanMingguanModal } from './InputJimpitanMingguanModal';
 import { CetakQrBarcodeModal } from './CetakQrBarcodeModal';
 import { AdminEmailVerificationCard } from './AdminEmailVerificationCard';
 import { checkWargaDuplicate } from '../utils/wargaDeduplicator';
+import { calculateTunggakanRekap } from '../utils/tunggakanCalculator';
 
 interface DataWargaViewProps {
   wargaList: Warga[];
@@ -212,6 +213,29 @@ export const DataWargaView: React.FC<DataWargaViewProps> = ({
 
     return map;
   }, [allRecords, currentYearMonth, currentDaysInMonth, wargaList, selectedDate]);
+
+  // Lookup map: settled previous months per resident (Pelunasan Bulan Sebelumnya -> LUNAS)
+  const residentSettledPastMonthsMap = useMemo(() => {
+    const map = new Map<string, string[]>();
+    if (!kasMutations || kasMutations.length === 0) return map;
+    const rekap = calculateTunggakanRekap(
+      wargaList,
+      allRecords,
+      kasMutations,
+      currentYearMonth,
+      settings,
+      'all_history'
+    );
+    rekap.wargaListTunggakan.forEach((detail) => {
+      const settled = detail.rincianBulanLampau
+        .filter((b) => b.isDilunasi)
+        .map((b) => b.monthLabel);
+      if (settled.length > 0) {
+        map.set(detail.warga.id, settled);
+      }
+    });
+    return map;
+  }, [wargaList, allRecords, kasMutations, currentYearMonth, settings]);
 
 
   // Generate QR for single selected warga
@@ -562,6 +586,7 @@ export const DataWargaView: React.FC<DataWargaViewProps> = ({
           <div className="space-y-2.5">
             {filtered.slice(0, displayLimit).map((warga) => {
               const stats = residentMonthlyStatsMap.get(warga.id) || residentMonthlyStatsMap.get(`no_${warga.nomorRumah}`) || { totalThisMonth: 0, countThisMonth: 0, paidToday: false, isMonthlyLunas: false, isWeeklyLunas: false };
+              const settledPastMonths = residentSettledPastMonthsMap.get(warga.id) || [];
 
               return (
                 <div
@@ -582,7 +607,7 @@ export const DataWargaView: React.FC<DataWargaViewProps> = ({
                     </button>
 
                     <div className="min-w-0 flex-1">
-                      <div className="flex items-center space-x-2 flex-wrap">
+                      <div className="flex items-center space-x-2 flex-wrap gap-y-1">
                         <h4 
                           onClick={() => setSelectedWargaForHistory(warga)}
                           className="font-bold text-stone-900 text-sm truncate hover:text-sky-700 cursor-pointer"
@@ -608,6 +633,19 @@ export const DataWargaView: React.FC<DataWargaViewProps> = ({
                         ) : (
                           <span className="px-1.5 py-0.5 rounded-md bg-stone-100 text-stone-600 text-[10px] font-semibold">
                             Belum Diambil
+                          </span>
+                        )}
+                        {settledPastMonths.length > 0 && (
+                          <span
+                            className="px-1.5 py-0.5 rounded-md bg-emerald-100 text-emerald-900 border border-emerald-300 text-[10px] font-extrabold flex items-center space-x-1"
+                            title={`Pelunasan bulan sebelumnya: ${settledPastMonths.join(', ')}`}
+                          >
+                            <CheckCircle2 className="w-2.5 h-2.5 text-emerald-600" />
+                            <span>
+                              {settledPastMonths.length === 1
+                                ? `Pelunasan ${settledPastMonths[0]}: LUNAS`
+                                : `Pelunasan ${settledPastMonths.length} Bulan Lalu: LUNAS`}
+                            </span>
                           </span>
                         )}
                       </div>
@@ -939,6 +977,7 @@ export const DataWargaView: React.FC<DataWargaViewProps> = ({
         onClose={() => setSelectedWargaForHistory(null)}
         warga={selectedWargaForHistory}
         allRecords={allRecords}
+        kasMutations={kasMutations}
         selectedDate={selectedDate}
         settings={settings}
       />
