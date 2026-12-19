@@ -43,10 +43,14 @@ export const CetakQrBarcodeModal: React.FC<CetakQrBarcodeModalProps> = ({
   wargaList = [],
   settings,
 }) => {
-  // Size and layout controls
+  const A4_PRINTABLE_WIDTH_MM = 190; // 210mm - 10mm left - 10mm right
+  const A4_PAGE_HEIGHT_MM = 297;
+  const A4_MARGIN_MM = 10;
+
+  // Size and layout controls (physical mm so preview, print & PDF stay consistent)
   const [sizePreset, setSizePreset] = useState<SizePreset>('medium');
-  const [qrPixelSize, setQrPixelSize] = useState<number>(110); // QR image size inside card (px)
-  const [cardColumns, setCardColumns] = useState<number>(3); // 2, 3, 4, 5
+  const [cardWidthMm, setCardWidthMm] = useState<number>(60); // Configurable card width (35 - 190 mm)
+  const [qrSizeMm, setQrSizeMm] = useState<number>(38); // Configurable barcode width inside card (mm)
   const [cardTheme, setCardTheme] = useState<ThemeColor>('sky');
   
   // Content toggles
@@ -63,6 +67,18 @@ export const CetakQrBarcodeModal: React.FC<CetakQrBarcodeModalProps> = ({
   const [qrDataMap, setQrDataMap] = useState<Record<string, string>>({});
   const [isGeneratingPdf, setIsGeneratingPdf] = useState<boolean>(false);
 
+  // Derived spacing & max safe QR width based on card width
+  const cardGapMm = showCutLines ? 4 : 3;
+  const cardPadXMm = cardWidthMm < 48 ? 2 : 3;
+  const maxQrSizeMm = Math.max(16, Math.floor(cardWidthMm - cardPadXMm * 2 - 2));
+  const effectiveQrSizeMm = Math.min(qrSizeMm, maxQrSizeMm);
+  const cardsPerRowA4 = Math.max(
+    1,
+    Math.floor((A4_PRINTABLE_WIDTH_MM + cardGapMm) / (cardWidthMm + cardGapMm))
+  );
+  const qrPixelPreview = Math.round(effectiveQrSizeMm * 3.2);
+  const cardPixelWidthPreview = Math.round(cardWidthMm * 3.2);
+
   // Initialize selected residents to all
   useEffect(() => {
     if (wargaList.length > 0) {
@@ -70,23 +86,112 @@ export const CetakQrBarcodeModal: React.FC<CetakQrBarcodeModalProps> = ({
     }
   }, [wargaList]);
 
+  // Adjust width & barcode size safely
+  const updateCardWidth = (nextWidth: number) => {
+    const clamped = Math.max(35, Math.min(A4_PRINTABLE_WIDTH_MM, Math.round(nextWidth)));
+    setCardWidthMm(clamped);
+    const nextMaxQr = Math.max(16, Math.floor(clamped - (clamped < 48 ? 4 : 6) - 2));
+    setQrSizeMm((prev) => (prev > nextMaxQr ? nextMaxQr : prev));
+    setSizePreset('custom');
+  };
+
+  const applyColumnWidth = (cols: number) => {
+    const gap = showCutLines ? 4 : 3;
+    const widthForCols = Math.floor((A4_PRINTABLE_WIDTH_MM - (cols - 1) * gap) / cols);
+    const clampedWidth = cols === 1 ? 140 : Math.max(35, Math.min(A4_PRINTABLE_WIDTH_MM, widthForCols));
+    setCardWidthMm(clampedWidth);
+    const nextQr = Math.min(
+      Math.max(16, Math.floor(clampedWidth - (clampedWidth < 48 ? 4 : 6) - 4)),
+      cols === 1 ? 82 : cols === 2 ? 56 : cols === 3 ? 38 : 28
+    );
+    setQrSizeMm(nextQr);
+    setSizePreset('custom');
+  };
+
   // Adjust sliders when preset changes
   const applyPreset = (preset: SizePreset) => {
     setSizePreset(preset);
     if (preset === 'small') {
-      setQrPixelSize(80);
-      setCardColumns(4);
+      setCardWidthMm(44);
+      setQrSizeMm(28);
     } else if (preset === 'medium') {
-      setQrPixelSize(110);
-      setCardColumns(3);
+      setCardWidthMm(60);
+      setQrSizeMm(38);
     } else if (preset === 'large') {
-      setQrPixelSize(140);
-      setCardColumns(2);
+      setCardWidthMm(92);
+      setQrSizeMm(54);
     } else if (preset === 'extralarge') {
-      setQrPixelSize(190);
-      setCardColumns(1);
+      setCardWidthMm(140);
+      setQrSizeMm(78);
     }
   };
+
+  // Estimate tight card height in mm so preview & PDF show zero excess bottom space
+  const ptToMm = (pt: number) => pt * 0.3528;
+  const estimateTypographyScale = (widthMm: number) =>
+    Math.max(0.68, Math.min(1.55, widthMm / 62));
+
+  const computeCardMetrics = (
+    widthMm: number,
+    qrMm: number,
+    hasName: boolean,
+    hasAddress: boolean
+  ) => {
+    const scale = estimateTypographyScale(widthMm);
+    const padX = widthMm < 48 ? 2 : 3;
+    const padTop = widthMm < 48 ? 2.2 : 2.8;
+    const padBottom = widthMm < 48 ? 2.2 : 2.6;
+    const innerQrMm = Math.min(qrMm, Math.max(16, widthMm - padX * 2 - 2));
+
+    const kopTitlePt = Number((7.2 * scale).toFixed(1));
+    const kopSubPt = Number((5.2 * scale).toFixed(1));
+    const houseNoPt = Number((11 * scale).toFixed(1));
+    const namePt = Number((6.8 * scale).toFixed(1));
+    const addrPt = Number((5.4 * scale).toFixed(1));
+    const footPt = Number((4.5 * scale).toFixed(1));
+
+    let heightMm = padTop;
+    if (showKop) {
+      heightMm += ptToMm(kopTitlePt) * 1.15 + ptToMm(kopSubPt) * 1.15 + 1.8;
+    }
+    heightMm += innerQrMm + 1.5; // QR image + tight gap before NO.
+    heightMm += ptToMm(houseNoPt) * 1.05;
+    if (hasName) {
+      heightMm += ptToMm(namePt) * 1.2 + 0.4;
+    }
+    if (hasAddress) {
+      heightMm += ptToMm(addrPt) * 1.2 + 0.4;
+    }
+    if (showInstruction) {
+      heightMm += ptToMm(footPt) * 1.25 + 1.4;
+    }
+    heightMm += padBottom;
+
+    return {
+      padX,
+      padTop,
+      padBottom,
+      innerQrMm,
+      kopTitlePt,
+      kopSubPt,
+      houseNoPt,
+      namePt,
+      addrPt,
+      footPt,
+      heightMm: Number(heightMm.toFixed(1)),
+    };
+  };
+
+  const sampleMetrics = useMemo(
+    () =>
+      computeCardMetrics(
+        cardWidthMm,
+        effectiveQrSizeMm,
+        showNamaWarga,
+        showAlamat
+      ),
+    [cardWidthMm, effectiveQrSizeMm, showKop, showNamaWarga, showAlamat, showInstruction]
+  );
 
   // Generate QR Code data URLs on mount or when wargaList changes
   useEffect(() => {
@@ -97,7 +202,7 @@ export const CetakQrBarcodeModal: React.FC<CetakQrBarcodeModalProps> = ({
         try {
           const payload = w.qrCodeData || `JIMPITAN_${settings.namaRt.replace(/\s+/g, '')}_${w.nomorRumah}`;
           const url = await QRCode.toDataURL(payload, {
-            width: 300,
+            width: 480,
             margin: 1,
             color: {
               dark: '#000000',
@@ -177,141 +282,160 @@ export const CetakQrBarcodeModal: React.FC<CetakQrBarcodeModalProps> = ({
       });
 
       const pageWidth = 210;
-      const pageHeight = 297;
-      const margin = 10;
+      const pageHeight = A4_PAGE_HEIGHT_MM;
+      const margin = A4_MARGIN_MM;
+      const gap = cardGapMm;
       const availableWidth = pageWidth - margin * 2;
-      const availableHeight = pageHeight - margin * 2;
+      const cardWidth = Math.max(35, Math.min(availableWidth, cardWidthMm));
+      const cols = Math.max(1, Math.floor((availableWidth + gap) / (cardWidth + gap)));
+      const totalRowWidth = cols * cardWidth + (cols - 1) * gap;
+      const startX = margin + Math.max(0, (availableWidth - totalRowWidth) / 2);
 
-      // Determine cols and rows based on column count
-      const cols = cardColumns === 1 ? 1 : cardColumns === 2 ? 2 : cardColumns === 3 ? 3 : 4;
-      const cardWidth = (availableWidth - (cols - 1) * 4) / cols;
-      
-      // Calculate proportional card height
-      const cardHeight = cols === 1 ? 120 : cols === 2 ? 80 : cols === 3 ? 62 : 48;
-      const rows = Math.floor(availableHeight / (cardHeight + 4));
-      const cardsPerPage = cols * rows;
+      // Chunk residents into rows so every card hugs its exact content height with zero bottom blank space
+      let cursorY = margin;
+      for (let rowStart = 0; rowStart < targetWargaList.length; rowStart += cols) {
+        const rowItems = targetWargaList.slice(rowStart, rowStart + cols);
+        const rowMetrics = rowItems.map((warga) =>
+          computeCardMetrics(
+            cardWidth,
+            effectiveQrSizeMm,
+            showNamaWarga && Boolean(warga.nama),
+            showAlamat && Boolean(warga.alamat || warga.blok)
+          )
+        );
+        const maxRowHeight = Math.max(...rowMetrics.map((m) => m.heightMm));
 
-      let currentPage = 1;
-      let cardIndexOnPage = 0;
-
-      for (let i = 0; i < targetWargaList.length; i++) {
-        const warga = targetWargaList[i];
-        const qrUrl = qrDataMap[warga.id];
-
-        if (cardIndexOnPage >= cardsPerPage) {
+        if (cursorY + maxRowHeight > pageHeight - margin && cursorY > margin) {
           doc.addPage();
-          currentPage++;
-          cardIndexOnPage = 0;
+          cursorY = margin;
         }
 
-        const colIndex = cardIndexOnPage % cols;
-        const rowIndex = Math.floor(cardIndexOnPage / cols);
+        rowItems.forEach((warga, colIndex) => {
+          const qrUrl = qrDataMap[warga.id];
+          const m = rowMetrics[colIndex];
+          const cardHeight = m.heightMm;
+          const x = startX + colIndex * (cardWidth + gap);
+          const y = cursorY;
 
-        const x = margin + colIndex * (cardWidth + 4);
-        const y = margin + rowIndex * (cardHeight + 4);
+          // 1. Draw Card Background & Border (tightly fitted to content)
+          doc.setFillColor(255, 255, 255);
+          if (cardTheme === 'sky') {
+            doc.setDrawColor(2, 132, 199); // Sky 600
+          } else if (cardTheme === 'emerald') {
+            doc.setDrawColor(5, 150, 105); // Emerald 600
+          } else if (cardTheme === 'slate') {
+            doc.setDrawColor(51, 65, 85); // Slate 700
+          } else {
+            doc.setDrawColor(0, 0, 0); // B&W
+          }
+          doc.setLineWidth(0.5);
+          doc.roundedRect(x, y, cardWidth, cardHeight, 2, 2, 'FD');
 
-        // 1. Draw Card Background & Border
-        doc.setFillColor(255, 255, 255);
-        if (cardTheme === 'sky') {
-          doc.setDrawColor(2, 132, 199); // Sky 600
-        } else if (cardTheme === 'emerald') {
-          doc.setDrawColor(5, 150, 105); // Emerald 600
-        } else if (cardTheme === 'slate') {
-          doc.setDrawColor(51, 65, 85); // Slate 700
-        } else {
-          doc.setDrawColor(0, 0, 0); // B&W
-        }
-        doc.setLineWidth(0.6);
-        doc.roundedRect(x, y, cardWidth, cardHeight, 2.5, 2.5, 'FD');
+          // Optional cut lines (outer dashed guide)
+          if (showCutLines) {
+            doc.setDrawColor(203, 213, 225); // slate-300
+            doc.setLineDashPattern([1.4, 1.4], 0);
+            doc.rect(x - 1, y - 1, cardWidth + 2, cardHeight + 2, 'S');
+            doc.setLineDashPattern([], 0); // reset dash
+          }
 
-        // Optional cut lines (outer dashed guide)
-        if (showCutLines) {
-          doc.setDrawColor(203, 213, 225); // slate-300
-          doc.setLineDashPattern([1.5, 1.5], 0);
-          doc.rect(x - 1, y - 1, cardWidth + 2, cardHeight + 2, 'S');
-          doc.setLineDashPattern([], 0); // reset dash
-        }
+          // 2. Card Header (Kop)
+          let currentY = y + m.padTop;
+          if (showKop) {
+            doc.setFont('helvetica', 'bold');
+            doc.setFontSize(m.kopTitlePt);
+            if (cardTheme === 'sky') doc.setTextColor(2, 132, 199);
+            else if (cardTheme === 'emerald') doc.setTextColor(5, 150, 105);
+            else doc.setTextColor(30, 41, 59);
 
-        // 2. Card Header
-        let currentY = y + 4.5;
-        if (showKop) {
+            const titleBaseline = currentY + ptToMm(m.kopTitlePt) * 0.78;
+            doc.text(
+              `JIMPITAN ${settings.namaRt.toUpperCase()} / ${settings.namaRw.toUpperCase()}`,
+              x + cardWidth / 2,
+              titleBaseline,
+              { align: 'center', maxWidth: cardWidth - m.padX * 2 }
+            );
+            currentY += ptToMm(m.kopTitlePt) * 1.15;
+
+            doc.setFont('helvetica', 'normal');
+            doc.setFontSize(m.kopSubPt);
+            doc.setTextColor(100, 116, 139);
+            const subBaseline = currentY + ptToMm(m.kopSubPt) * 0.78;
+            doc.text(customSubtitle || 'DESA PLIKEN, KEMBARAN', x + cardWidth / 2, subBaseline, {
+              align: 'center',
+              maxWidth: cardWidth - m.padX * 2,
+            });
+            currentY += ptToMm(m.kopSubPt) * 1.15 + 0.6;
+
+            // Header separator
+            doc.setDrawColor(226, 232, 240);
+            doc.setLineWidth(0.2);
+            doc.line(x + m.padX, currentY, x + cardWidth - m.padX, currentY);
+            currentY += 1.2;
+          }
+
+          // 3. QR Code Image (uses user's exact configured width)
+          const qrX = x + (cardWidth - m.innerQrMm) / 2;
+          if (qrUrl) {
+            doc.addImage(qrUrl, 'PNG', qrX, currentY, m.innerQrMm, m.innerQrMm);
+          }
+          currentY += m.innerQrMm + 1.4;
+
+          // 4. House Number (Big & Bold, tight beneath barcode)
           doc.setFont('helvetica', 'bold');
-          doc.setFontSize(cols === 1 ? 11 : cols === 2 ? 9 : cols === 3 ? 7.5 : 6);
-          if (cardTheme === 'sky') doc.setTextColor(2, 132, 199);
-          else if (cardTheme === 'emerald') doc.setTextColor(5, 150, 105);
-          else doc.setTextColor(30, 41, 59);
-
-          doc.text(
-            `JIMPITAN ${settings.namaRt.toUpperCase()} / ${settings.namaRw.toUpperCase()}`,
-            x + cardWidth / 2,
-            currentY,
-            { align: 'center' }
-          );
-          currentY += cols === 1 ? 4.5 : cols === 2 ? 3.5 : 3;
-
-          doc.setFont('helvetica', 'normal');
-          doc.setFontSize(cols === 1 ? 8 : cols === 2 ? 6.5 : cols === 3 ? 5.5 : 4.5);
-          doc.setTextColor(100, 116, 139);
-          doc.text(customSubtitle || 'DESA PLIKEN, KEMBARAN', x + cardWidth / 2, currentY, {
+          doc.setFontSize(m.houseNoPt);
+          doc.setTextColor(15, 23, 42);
+          const houseBaseline = currentY + ptToMm(m.houseNoPt) * 0.76;
+          doc.text(`NO. ${warga.nomorRumah}`, x + cardWidth / 2, houseBaseline, {
             align: 'center',
+            maxWidth: cardWidth - m.padX * 2,
           });
-          currentY += cols === 1 ? 3.5 : 2.5;
+          currentY += ptToMm(m.houseNoPt) * 1.05;
 
-          // Header separator
-          doc.setDrawColor(226, 232, 240);
-          doc.setLineWidth(0.2);
-          doc.line(x + 2, currentY, x + cardWidth - 2, currentY);
-          currentY += cols === 1 ? 3.5 : 2;
-        }
+          // 5. Resident Name
+          if (showNamaWarga && warga.nama) {
+            currentY += 0.4;
+            doc.setFont('helvetica', 'bold');
+            doc.setFontSize(m.namePt);
+            doc.setTextColor(51, 65, 85);
+            const trimmedName = doc.splitTextToSize(warga.nama, cardWidth - m.padX * 2)[0] || warga.nama;
+            const nameBaseline = currentY + ptToMm(m.namePt) * 0.78;
+            doc.text(trimmedName, x + cardWidth / 2, nameBaseline, { align: 'center' });
+            currentY += ptToMm(m.namePt) * 1.2;
+          }
 
-        // 3. QR Code Image
-        const qrSizeMm = cols === 1 ? 42 : cols === 2 ? 32 : cols === 3 ? 24 : 18;
-        const qrX = x + (cardWidth - qrSizeMm) / 2;
-        if (qrUrl) {
-          doc.addImage(qrUrl, 'PNG', qrX, currentY, qrSizeMm, qrSizeMm);
-        }
-        currentY += qrSizeMm + (cols === 1 ? 3 : 2);
+          // 6. Address / Block
+          if (showAlamat && (warga.alamat || warga.blok)) {
+            currentY += 0.4;
+            doc.setFont('helvetica', 'normal');
+            doc.setFontSize(m.addrPt);
+            doc.setTextColor(100, 116, 139);
+            const addr = warga.alamat || warga.blok || '';
+            const trimmedAddr = doc.splitTextToSize(addr, cardWidth - m.padX * 2)[0] || addr;
+            const addrBaseline = currentY + ptToMm(m.addrPt) * 0.78;
+            doc.text(trimmedAddr, x + cardWidth / 2, addrBaseline, { align: 'center' });
+            currentY += ptToMm(m.addrPt) * 1.2;
+          }
 
-        // 4. House Number (Big & Bold)
-        doc.setFont('helvetica', 'bold');
-        doc.setFontSize(cols === 1 ? 16 : cols === 2 ? 13 : cols === 3 ? 10 : 8);
-        doc.setTextColor(15, 23, 42); // slate 900
-        doc.text(`NO. ${warga.nomorRumah}`, x + cardWidth / 2, currentY, { align: 'center' });
-        currentY += cols === 1 ? 4.5 : cols === 2 ? 3.5 : 2.8;
+          // 7. Instructions / Footer note (tight below last line, no large gap)
+          if (showInstruction) {
+            currentY += 0.6;
+            doc.setDrawColor(241, 245, 249);
+            doc.setLineWidth(0.2);
+            doc.line(x + m.padX, currentY, x + cardWidth - m.padX, currentY);
+            currentY += 0.8;
+            doc.setFont('helvetica', 'italic');
+            doc.setFontSize(m.footPt);
+            doc.setTextColor(148, 163, 184);
+            const footBaseline = currentY + ptToMm(m.footPt) * 0.78;
+            doc.text('Tempelkan di kotak jimpitan depan rumah', x + cardWidth / 2, footBaseline, {
+              align: 'center',
+              maxWidth: cardWidth - m.padX * 2,
+            });
+          }
+        });
 
-        // 5. Resident Name
-        if (showNamaWarga) {
-          doc.setFont('helvetica', 'bold');
-          doc.setFontSize(cols === 1 ? 10 : cols === 2 ? 8 : cols === 3 ? 6.5 : 5.5);
-          doc.setTextColor(51, 65, 85);
-          const maxNameWidth = cardWidth - 4;
-          const trimmedName = doc.splitTextToSize(warga.nama, maxNameWidth)[0] || warga.nama;
-          doc.text(trimmedName, x + cardWidth / 2, currentY, { align: 'center' });
-          currentY += cols === 1 ? 4 : cols === 2 ? 3 : 2.3;
-        }
-
-        // 6. Address / Block
-        if (showAlamat && (warga.alamat || warga.blok)) {
-          doc.setFont('helvetica', 'normal');
-          doc.setFontSize(cols === 1 ? 7.5 : cols === 2 ? 6 : cols === 3 ? 5 : 4.2);
-          doc.setTextColor(100, 116, 139);
-          const addr = warga.alamat || warga.blok || '';
-          const trimmedAddr = doc.splitTextToSize(addr, cardWidth - 4)[0] || addr;
-          doc.text(trimmedAddr, x + cardWidth / 2, currentY, { align: 'center' });
-          currentY += cols === 1 ? 3.5 : 2.2;
-        }
-
-        // 7. Instructions / Footer note
-        if (showInstruction && cols <= 3) {
-          doc.setFont('helvetica', 'italic');
-          doc.setFontSize(cols === 1 ? 6.5 : cols === 2 ? 5 : 4);
-          doc.setTextColor(148, 163, 184);
-          doc.text('Tempelkan di kotak jimpitan depan rumah', x + cardWidth / 2, y + cardHeight - 2, {
-            align: 'center',
-          });
-        }
-
-        cardIndexOnPage++;
+        cursorY += maxRowHeight + gap;
       }
 
       // Download triggered reliably via Blob & Web Share on mobile
@@ -387,16 +511,24 @@ export const CetakQrBarcodeModal: React.FC<CetakQrBarcodeModalProps> = ({
           {/* LEFT COLUMN: CUSTOMIZATION CONTROLS (Hidden when printing) */}
           <div className="lg:col-span-4 space-y-4 print:hidden">
             
-            {/* 1. PRESET UKURAN BARCODE */}
+            {/* 1. PRESET & PENGATURAN LEBAR BARCODE */}
             <div className="bg-white p-4 rounded-2xl border border-stone-200 shadow-2xs space-y-3">
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-black uppercase tracking-wider text-stone-800 flex items-center space-x-1.5">
                   <Sliders className="w-4 h-4 text-sky-600" />
-                  <span>Ukuran Kartu & Barcode</span>
+                  <span>Lebar Kartu &amp; Barcode</span>
                 </span>
-                <span className="text-[10px] font-bold text-sky-700 bg-sky-50 px-2 py-0.5 rounded-md border border-sky-200">
-                  {cardColumns} Kolom / A4
+                <span className="text-[10px] font-bold text-sky-700 bg-sky-50 px-2 py-0.5 rounded-md border border-sky-200 tabular-nums">
+                  {cardsPerRowA4} / baris A4
                 </span>
+              </div>
+
+              {/* Live Compact Size Indicator */}
+              <div className="px-3 py-2 rounded-xl bg-sky-50/70 border border-sky-200/80 flex items-center justify-between text-[11px]">
+                <span className="font-semibold text-stone-600">Ukuran cetak kartu:</span>
+                <strong className="font-black text-sky-900 tabular-nums">
+                  {(cardWidthMm / 10).toFixed(1)} × {(sampleMetrics.heightMm / 10).toFixed(1)} cm
+                </strong>
               </div>
 
               {/* Preset Buttons */}
@@ -411,7 +543,7 @@ export const CetakQrBarcodeModal: React.FC<CetakQrBarcodeModalProps> = ({
                   }`}
                 >
                   <div className="text-xs">Kecil (Stiker)</div>
-                  <div className="text-[9px] text-stone-500">4 Kolom • 5x5 cm</div>
+                  <div className="text-[9px] text-stone-500">Lebar 4,4 cm • 4 Kolom</div>
                 </button>
 
                 <button
@@ -424,7 +556,7 @@ export const CetakQrBarcodeModal: React.FC<CetakQrBarcodeModalProps> = ({
                   }`}
                 >
                   <div className="text-xs">Sedang (Standar)</div>
-                  <div className="text-[9px] text-stone-500">3 Kolom • 7x8 cm</div>
+                  <div className="text-[9px] text-stone-500">Lebar 6,0 cm • 3 Kolom</div>
                 </button>
 
                 <button
@@ -437,7 +569,7 @@ export const CetakQrBarcodeModal: React.FC<CetakQrBarcodeModalProps> = ({
                   }`}
                 >
                   <div className="text-xs">Besar (Jelas)</div>
-                  <div className="text-[9px] text-stone-500">2 Kolom • 10x12 cm</div>
+                  <div className="text-[9px] text-stone-500">Lebar 9,2 cm • 2 Kolom</div>
                 </button>
 
                 <button
@@ -450,47 +582,86 @@ export const CetakQrBarcodeModal: React.FC<CetakQrBarcodeModalProps> = ({
                   }`}
                 >
                   <div className="text-xs">Ekstra Besar</div>
-                  <div className="text-[9px] text-stone-500">1 Kolom • Display</div>
+                  <div className="text-[9px] text-stone-500">Lebar 14,0 cm • 1 Kolom</div>
                 </button>
               </div>
 
-              {/* Slider for Fine-Tuning QR Size */}
-              <div className="space-y-1 pt-1">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="font-bold text-stone-700">Skala Ukuran QR Barcode:</span>
-                  <span className="font-extrabold text-sky-600">{qrPixelSize} px</span>
+              {/* Slider + Input for Card Width (mm) */}
+              <div className="space-y-1.5 pt-1">
+                <div className="flex items-center justify-between text-xs gap-2">
+                  <label htmlFor="input-lebar-kartu-qr" className="font-bold text-stone-700">
+                    Lebar Kartu Barcode:
+                  </label>
+                  <div className="flex items-center space-x-1">
+                    <input
+                      id="input-lebar-kartu-qr"
+                      type="number"
+                      min={35}
+                      max={A4_PRINTABLE_WIDTH_MM}
+                      value={cardWidthMm}
+                      onChange={(e) => {
+                        const val = Number(e.target.value);
+                        if (!Number.isNaN(val)) {
+                          updateCardWidth(val);
+                        }
+                      }}
+                      className="w-16 px-2 py-0.5 rounded-lg bg-stone-50 border border-stone-300 text-right text-xs font-extrabold text-sky-700 tabular-nums focus:outline-none focus:ring-1 focus:ring-sky-500"
+                    />
+                    <span className="text-[11px] font-bold text-stone-500">mm</span>
+                  </div>
                 </div>
                 <input
                   type="range"
-                  min={60}
-                  max={200}
-                  step={5}
-                  value={qrPixelSize}
+                  min={35}
+                  max={A4_PRINTABLE_WIDTH_MM}
+                  step={1}
+                  value={cardWidthMm}
+                  onChange={(e) => updateCardWidth(Number(e.target.value))}
+                  className="w-full accent-sky-600 cursor-pointer"
+                />
+                <div className="flex justify-between text-[9.5px] text-stone-400 font-semibold tabular-nums">
+                  <span>3,5 cm</span>
+                  <span>11 cm</span>
+                  <span>19 cm</span>
+                </div>
+              </div>
+
+              {/* Slider for Fine-Tuning QR Barcode Size (mm) */}
+              <div className="space-y-1">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-bold text-stone-700">Lebar Gambar QR:</span>
+                  <span className="font-extrabold text-sky-600 tabular-nums">
+                    {effectiveQrSizeMm} mm ({(effectiveQrSizeMm / 10).toFixed(1)} cm)
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={16}
+                  max={maxQrSizeMm}
+                  step={1}
+                  value={effectiveQrSizeMm}
                   onChange={(e) => {
-                    setQrPixelSize(Number(e.target.value));
+                    setQrSizeMm(Number(e.target.value));
                     setSizePreset('custom');
                   }}
                   className="w-full accent-sky-600 cursor-pointer"
                 />
               </div>
 
-              {/* Number of columns selector */}
+              {/* Quick columns selector (sets matching width automatically) */}
               <div className="space-y-1">
                 <div className="flex items-center justify-between text-xs">
-                  <span className="font-bold text-stone-700">Jumlah Kolom Baris:</span>
-                  <span className="font-extrabold text-sky-600">{cardColumns} Kolom</span>
+                  <span className="font-bold text-stone-700">Atur Cepat per Baris:</span>
+                  <span className="font-extrabold text-sky-600 tabular-nums">{cardsPerRowA4} Kolom</span>
                 </div>
                 <div className="grid grid-cols-4 gap-1.5">
                   {[1, 2, 3, 4].map((col) => (
                     <button
                       key={col}
                       type="button"
-                      onClick={() => {
-                        setCardColumns(col);
-                        setSizePreset('custom');
-                      }}
+                      onClick={() => applyColumnWidth(col)}
                       className={`py-1.5 rounded-lg text-xs font-bold border transition-colors cursor-pointer ${
-                        cardColumns === col
+                        cardsPerRowA4 === col
                           ? 'bg-sky-600 text-white border-sky-600'
                           : 'bg-stone-50 text-stone-700 border-stone-200 hover:bg-stone-100'
                       }`}
@@ -698,89 +869,99 @@ export const CetakQrBarcodeModal: React.FC<CetakQrBarcodeModalProps> = ({
             </div>
 
             {/* A4 CANVAS WRAPPER */}
-            <div className="bg-white p-4 sm:p-6 rounded-3xl border border-stone-200 shadow-sm print:p-0 print:border-none print:shadow-none min-h-[500px]">
+            <div className="bg-white p-4 sm:p-5 rounded-3xl border border-stone-200 shadow-sm print:p-0 print:border-none print:shadow-none min-h-[260px] print:min-h-0">
               
               {targetWargaList.length === 0 ? (
-                <div className="py-20 text-center space-y-2 text-stone-400">
+                <div className="py-16 text-center space-y-2 text-stone-400">
                   <QrCode className="w-12 h-12 mx-auto text-stone-300" />
                   <p className="font-bold text-sm">Tidak ada warga yang dipilih.</p>
                   <p className="text-xs">Silakan pilih warga pada menu di sebelah kiri.</p>
                 </div>
               ) : (
-                <div
-                  className={`grid gap-3 ${
-                    cardColumns === 1
-                      ? 'grid-cols-1 max-w-md mx-auto'
-                      : cardColumns === 2
-                      ? 'grid-cols-2'
-                      : cardColumns === 3
-                      ? 'grid-cols-2 sm:grid-cols-3'
-                      : 'grid-cols-2 sm:grid-cols-4'
-                  }`}
-                >
+                <div className="flex flex-wrap justify-center items-start gap-2.5 print:gap-[3mm]">
                   {targetWargaList.map((w) => (
                     <div
                       key={w.id}
-                      className={`relative bg-white rounded-2xl border-2 text-center p-3 sm:p-3.5 space-y-2 shadow-2xs transition-all flex flex-col justify-between ${
+                      style={{
+                        width: `min(100%, ${cardWidthMm}mm)`,
+                      }}
+                      data-card-width-mm={cardWidthMm}
+                      className={`qr-print-card relative bg-white rounded-xl border-2 text-center p-2 print:p-[2.2mm] shadow-2xs transition-all flex flex-col items-center gap-1 break-inside-avoid ${
                         themeBorderClasses[cardTheme]
                       } ${showCutLines ? 'border-dashed' : 'border-solid'}`}
                     >
                       {/* Optional Cut Line Indicator */}
                       {showCutLines && (
-                        <div className="absolute -top-2.5 right-2 bg-white px-1.5 text-[8px] text-stone-400 flex items-center space-x-0.5 print:hidden">
+                        <div className="absolute -top-2 right-1.5 bg-white px-1 text-[7.5px] text-stone-400 flex items-center space-x-0.5 print:hidden">
                           <Scissors className="w-2.5 h-2.5" />
-                          <span>Garis Potong</span>
+                          <span>Potong</span>
                         </div>
                       )}
 
                       {/* Header Kop */}
                       {showKop && (
-                        <div className="border-b border-stone-200 pb-1.5">
-                          <span className={`text-[9px] font-black uppercase tracking-wider block leading-tight ${
-                            cardTheme === 'sky' ? 'text-sky-800' : cardTheme === 'emerald' ? 'text-emerald-800' : 'text-stone-900'
-                          }`}>
+                        <div className="w-full border-b border-stone-200 pb-1">
+                          <span
+                            className={`text-[8.5px] font-black uppercase tracking-wider block leading-tight ${
+                              cardTheme === 'sky'
+                                ? 'text-sky-800'
+                                : cardTheme === 'emerald'
+                                ? 'text-emerald-800'
+                                : 'text-stone-900'
+                            }`}
+                          >
                             JIMPITAN {settings.namaRt} / {settings.namaRw}
                           </span>
-                          <span className="text-[7.5px] font-bold text-stone-400 uppercase block leading-none mt-0.5">
+                          <span className="text-[7px] font-bold text-stone-400 uppercase block leading-none mt-0.5">
                             {customSubtitle || 'DESA PLIKEN, KEMBARAN'}
                           </span>
                         </div>
                       )}
 
-                      {/* QR Barcode Image */}
-                      <div className="my-auto py-1 flex items-center justify-center">
+                      {/* QR Barcode Image (tight, no vertical stretch) */}
+                      <div className="w-full flex items-center justify-center">
                         <div
-                          className="bg-white p-1.5 rounded-xl border border-stone-200 shadow-2xs mx-auto flex items-center justify-center"
-                          style={{ width: qrPixelSize + 12, height: qrPixelSize + 12 }}
+                          className="bg-white p-1 rounded-lg border border-stone-200 flex items-center justify-center max-w-full"
+                          style={{
+                            width: `min(100%, ${effectiveQrSizeMm + 2}mm)`,
+                          }}
                         >
                           {qrDataMap[w.id] ? (
                             <img
                               src={qrDataMap[w.id]}
                               alt={`QR No. ${w.nomorRumah}`}
-                              className="w-full h-full object-contain"
-                              style={{ width: qrPixelSize, height: qrPixelSize }}
+                              className="w-full aspect-square object-contain block"
+                              style={{ maxWidth: `${effectiveQrSizeMm}mm` }}
                             />
                           ) : (
                             <div
-                              className="bg-stone-100 animate-pulse rounded-lg"
-                              style={{ width: qrPixelSize, height: qrPixelSize }}
+                              className="w-full aspect-square bg-stone-100 animate-pulse rounded"
+                              style={{ maxWidth: `${effectiveQrSizeMm}mm` }}
                             />
                           )}
                         </div>
                       </div>
 
-                      {/* Resident Info */}
-                      <div className="space-y-0.5 pt-1">
-                        <div className="text-xl sm:text-2xl font-black text-stone-900 tracking-tight leading-none">
+                      {/* Resident Info (tightly hugging barcode, zero bottom blank gap) */}
+                      <div className="w-full space-y-0.5 leading-tight">
+                        <div
+                          className={`font-black text-stone-900 tracking-tight leading-none ${
+                            cardWidthMm >= 90 ? 'text-xl' : cardWidthMm >= 55 ? 'text-base' : 'text-sm'
+                          }`}
+                        >
                           NO. {w.nomorRumah}
                         </div>
                         {showNamaWarga && (
-                          <p className="text-xs font-bold text-stone-800 truncate leading-tight">
+                          <p
+                            className={`font-bold text-stone-800 truncate leading-tight ${
+                              cardWidthMm >= 90 ? 'text-xs' : 'text-[10.5px]'
+                            }`}
+                          >
                             {w.nama}
                           </p>
                         )}
                         {showAlamat && (w.alamat || w.blok) && (
-                          <p className="text-[9.5px] text-stone-500 truncate leading-tight">
+                          <p className="text-[9px] text-stone-500 truncate leading-tight">
                             {w.alamat || w.blok}
                           </p>
                         )}
@@ -788,7 +969,7 @@ export const CetakQrBarcodeModal: React.FC<CetakQrBarcodeModalProps> = ({
 
                       {/* Footer Note */}
                       {showInstruction && (
-                        <div className="text-[7.5px] text-stone-400 pt-1 border-t border-stone-100 italic leading-none">
+                        <div className="w-full text-[7px] text-stone-400 pt-1 border-t border-stone-100 italic leading-tight">
                           Tempelkan di kotak jimpitan depan rumah
                         </div>
                       )}

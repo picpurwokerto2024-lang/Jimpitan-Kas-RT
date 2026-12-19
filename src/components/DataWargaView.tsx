@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { createPortal } from 'react-dom';
 import { 
   Users, 
   Plus, 
@@ -99,6 +100,7 @@ export const DataWargaView: React.FC<DataWargaViewProps> = ({
 
   // Print Card Modal State
   const [selectedWargaForQr, setSelectedWargaForQr] = useState<Warga | null>(null);
+  const [singleQrWidthMm, setSingleQrWidthMm] = useState<number>(65);
   const [isBatchPrintOpen, setIsBatchPrintOpen] = useState<boolean>(false);
   const [qrDataUrl, setQrDataUrl] = useState<string>('');
   const [batchQrUrls, setBatchQrUrls] = useState<Record<string, string>>({});
@@ -242,8 +244,8 @@ export const DataWargaView: React.FC<DataWargaViewProps> = ({
   useEffect(() => {
     if (selectedWargaForQr) {
       QRCode.toDataURL(selectedWargaForQr.qrCodeData, {
-        width: 320,
-        margin: 2,
+        width: 420,
+        margin: 1,
         color: {
           dark: '#0369a1', // Sky 700
           light: '#ffffff',
@@ -886,72 +888,128 @@ export const DataWargaView: React.FC<DataWargaViewProps> = ({
       )}
 
       {/* MODAL 2: INDIVIDUAL QR CARD PREVIEW & PRINT */}
-      {selectedWargaForQr && (
-        <div className="fixed inset-0 bg-black/60 backdrop-blur-xs z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl border border-stone-200 shadow-2xl max-w-sm w-full p-5 space-y-4 animate-in fade-in zoom-in-95">
-            <div className="flex items-center justify-between border-b border-stone-100 pb-2">
+      {selectedWargaForQr && typeof document !== 'undefined' && createPortal(
+        <div
+          id="single-qr-print-modal"
+          className="fixed inset-0 bg-black/60 backdrop-blur-xs z-50 flex items-center justify-center p-3 sm:p-4 overflow-y-auto print:static print:p-0 print:bg-white print:block print:overflow-visible"
+        >
+          <div className="bg-white rounded-3xl border border-stone-200 shadow-2xl max-w-md w-full p-4 sm:p-5 space-y-3 animate-in fade-in zoom-in-95 print:max-w-none print:shadow-none print:border-none print:rounded-none print:p-0">
+            <div className="flex items-center justify-between border-b border-stone-100 pb-2 print:hidden">
               <h3 className="font-bold text-stone-900 text-sm sm:text-base">
                 Kartu QR Jimpitan Warga
               </h3>
               <button
+                type="button"
                 onClick={() => setSelectedWargaForQr(null)}
-                className="p-1 rounded-xl text-stone-400 hover:text-stone-700"
+                className="p-1 rounded-xl text-stone-400 hover:text-stone-700 cursor-pointer"
+                aria-label="Tutup pratinjau QR"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            {/* Printable Card Area */}
-            <div
-              id="printable-single-qr-card"
-              className="p-5 rounded-2xl bg-sky-50/50 border-2 border-sky-500 text-center space-y-3 shadow-sm relative overflow-hidden"
-            >
-              <div className="border-b border-sky-200 pb-2">
-                <span className="text-[10px] font-extrabold uppercase tracking-widest text-sky-800 block">
-                  KARTU JIMPITAN SISKAMLING
-                </span>
-                <h4 className="font-extrabold text-stone-900 text-base">
-                  {settings.namaRt} / {settings.namaRw}
-                </h4>
-                <p className="text-[11px] text-stone-500">{settings.lingkungan}</p>
-              </div>
-
-              {/* QR Image Box */}
-              <div className="bg-white p-3 rounded-2xl border border-sky-200 shadow-xs inline-block mx-auto">
-                {qrDataUrl ? (
-                  <img
-                    src={qrDataUrl}
-                    alt={`QR Code Rumah ${selectedWargaForQr.nomorRumah}`}
-                    className="w-44 h-44 object-contain"
+            {/* Pengaturan Lebar Kartu / Barcode */}
+            <div className="p-3 rounded-2xl bg-stone-50 border border-stone-200 space-y-1.5 print:hidden">
+              <div className="flex items-center justify-between text-xs gap-2">
+                <label htmlFor="single-qr-width-input" className="font-bold text-stone-700">
+                  Lebar Kartu Barcode:
+                </label>
+                <div className="flex items-center space-x-1">
+                  <input
+                    id="single-qr-width-input"
+                    type="number"
+                    min={38}
+                    max={150}
+                    value={singleQrWidthMm}
+                    onChange={(e) => {
+                      const val = Number(e.target.value);
+                      if (!Number.isNaN(val)) {
+                        setSingleQrWidthMm(Math.max(38, Math.min(150, Math.round(val))));
+                      }
+                    }}
+                    className="w-14 px-2 py-0.5 rounded-lg bg-white border border-stone-300 text-right text-xs font-extrabold text-sky-700 tabular-nums focus:outline-none focus:ring-1 focus:ring-sky-500"
                   />
-                ) : (
-                  <div className="w-44 h-44 bg-stone-100 animate-pulse rounded-xl" />
-                )}
-              </div>
-
-              <div>
-                <span className="text-[11px] font-bold text-sky-700 uppercase block">
-                  NOMOR RUMAH:
-                </span>
-                <div className="text-3xl font-extrabold text-stone-900 leading-none my-1">
-                  {selectedWargaForQr.nomorRumah}
+                  <span className="text-[11px] font-bold text-stone-500">mm</span>
                 </div>
-                <p className="font-bold text-stone-800 text-xs">
-                  {selectedWargaForQr.nama}
-                </p>
-                <p className="text-[10px] text-stone-500">
-                  {selectedWargaForQr.alamat || selectedWargaForQr.blok}
-                </p>
               </div>
+              <input
+                type="range"
+                min={38}
+                max={150}
+                step={1}
+                value={singleQrWidthMm}
+                onChange={(e) => setSingleQrWidthMm(Number(e.target.value))}
+                className="w-full accent-sky-600 cursor-pointer"
+              />
+              <div className="flex justify-between text-[9.5px] text-stone-400 font-semibold tabular-nums">
+                <span>3,8 cm</span>
+                <span>{(singleQrWidthMm / 10).toFixed(1)} cm</span>
+                <span>15 cm</span>
+              </div>
+            </div>
 
-              <div className="text-[9px] text-stone-400 pt-1 border-t border-sky-100 italic">
-                Tempelkan kartu QR ini di kotak jimpitan depan pintu / pagar rumah.
+            {/* Printable Card Area (Compact, no excess bottom space) */}
+            <div className="flex justify-center print:block">
+              <div
+                id="printable-single-qr-card"
+                style={{ width: `min(100%, ${singleQrWidthMm}mm)` }}
+                className="p-2.5 print:p-[2.5mm] rounded-2xl bg-sky-50/40 border-2 border-sky-500 text-center flex flex-col items-center gap-1.5 shadow-sm relative overflow-hidden break-inside-avoid print:shadow-none print:mx-auto"
+              >
+                <div className="w-full border-b border-sky-200 pb-1">
+                  <span className="text-[9px] font-extrabold uppercase tracking-wider text-sky-800 block leading-tight">
+                    KARTU JIMPITAN SISKAMLING
+                  </span>
+                  <h4 className="font-extrabold text-stone-900 text-sm leading-tight">
+                    {settings.namaRt} / {settings.namaRw}
+                  </h4>
+                  {settings.lingkungan && (
+                    <p className="text-[9.5px] text-stone-500 leading-tight">{settings.lingkungan}</p>
+                  )}
+                </div>
+
+                {/* QR Image Box (tightly fitted to card width) */}
+                <div
+                  className="bg-white p-1 rounded-xl border border-sky-200 shadow-2xs w-full flex items-center justify-center"
+                  style={{ maxWidth: `${Math.max(24, singleQrWidthMm - 8)}mm` }}
+                >
+                  {qrDataUrl ? (
+                    <img
+                      src={qrDataUrl}
+                      alt={`QR Code Rumah ${selectedWargaForQr.nomorRumah}`}
+                      className="w-full aspect-square object-contain block"
+                    />
+                  ) : (
+                    <div className="w-full aspect-square bg-stone-100 animate-pulse rounded-lg" />
+                  )}
+                </div>
+
+                <div className="w-full space-y-0.5 leading-tight">
+                  <span className="text-[9.5px] font-bold text-sky-700 uppercase block leading-none">
+                    NOMOR RUMAH:
+                  </span>
+                  <div className={`font-extrabold text-stone-900 leading-none ${singleQrWidthMm >= 80 ? 'text-3xl' : 'text-2xl'}`}>
+                    {selectedWargaForQr.nomorRumah}
+                  </div>
+                  <p className="font-bold text-stone-800 text-xs leading-tight truncate">
+                    {selectedWargaForQr.nama}
+                  </p>
+                  {(selectedWargaForQr.alamat || selectedWargaForQr.blok) && (
+                    <p className="text-[9.5px] text-stone-500 leading-tight truncate">
+                      {selectedWargaForQr.alamat || selectedWargaForQr.blok}
+                    </p>
+                  )}
+                </div>
+
+                <div className="w-full text-[8px] text-stone-400 pt-1 border-t border-sky-100 italic leading-tight">
+                  Tempelkan kartu QR ini di kotak jimpitan depan rumah.
+                </div>
               </div>
             </div>
 
             {/* Print Button */}
-            <div className="flex items-center space-x-2">
+            <div className="flex items-center space-x-2 print:hidden">
               <button
+                type="button"
                 onClick={() => window.print()}
                 className="flex-1 py-2.5 rounded-xl bg-sky-500 hover:bg-sky-600 text-white font-bold text-xs flex items-center justify-center space-x-1.5 shadow-sm transition-colors cursor-pointer"
               >
@@ -960,7 +1018,8 @@ export const DataWargaView: React.FC<DataWargaViewProps> = ({
               </button>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* MODAL 3: BATCH PRINT & DOWNLOAD ALL QR CARDS (WITH SIZE CUSTOMIZATION & PDF) */}
